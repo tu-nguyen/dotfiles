@@ -109,7 +109,7 @@ function _load_config() {
 
     if [[ ! -d "$DOTFILES_CONFIG_DIR" && ! -d "$DOTFILES_REPO_DIR" ]]; then
         echo -e "\e[31m[ ERR  ]\e[0m Configuration file not found at $DOTFILES_CONFIG_FILE" or "$DOTFILES_REPO_DIR" >&2
-        return 1 2>/dev/null || exit 1
+        return 1 2>/dev/null || return 1
     fi
 
     if [[ -f "$DOTFILES_CONFIG_DIR/.init" ]]; then
@@ -300,7 +300,7 @@ function pre_r() {
             source "$DOTFILES_CONFIG_FILE"
         else
             echo "[ ERR  ] Configuration file not found at $DOTFILES_CONFIG_FILE" >&2
-            exit 1
+            return 1
         fi
 
         DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
@@ -365,7 +365,7 @@ rrr() {
 set-tworktt() {
     if [ -z "$DOTFILES_REPO_DIR" ]; then
         t ERROR "DOTFILES_REPO_DIR not set, check ${FILE_F}$HOME/.config/dotfiles/.dotfile_config${NC}"
-        exit 1
+        return 1
     else
         if [ -z "$DOTFILES_CONFIG_DIR" ]; then
             DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
@@ -378,7 +378,7 @@ set-tworktt() {
             t SUCCESS "All set! Remember to edit ${FILE_F}.bash_twork${NC} at ${DIR_F}~/.config/dotfile${NC}"
         else
             t Error "${FILE_F}twork-template.txt${NC} file not found at ${DIR_F}$DOTFILES_REPO_DIR/setup/_templates${NC}" >&2
-            exit 1
+            return 1
         fi
     fi
 }
@@ -387,7 +387,7 @@ set-tworktt() {
 set-ptt() {
     if [ -z "$DOTFILES_REPO_DIR" ]; then
         t ERROR "DOTFILES_REPO_DIR not set, check ${FILE_F}$HOME/.config/dotfiles/.dotfile_config${NC}"
-        exit 1
+        return 1
     else
         if [ -z "$DOTFILES_CONFIG_DIR" ]; then
             DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
@@ -400,7 +400,7 @@ set-ptt() {
             t SUCCESS "All set! Remember to edit ${FILE_F}.bash_personal${NC} at ${DIR_F}~/.config/dotfile${NC}"
         else
             t Error "${FILE_F}personal-template.txt${NC} file not found at ${DIR_F}$DOTFILES_REPO_DIR/setup/_templates${NC}" >&2
-            exit 1
+            return 1
         fi
     fi
 }
@@ -972,7 +972,7 @@ function clone_or_pull_dotfiles() {
     if [ -d "$DOTFILES_REPO_DIR/.git" ]; then
         t "${SUB_F}dotfiles${NC} directory '$DOTFILES_REPO_DIR' already exists."
         # Navigate to the dotfiles directory
-        cd "$DOTFILES_REPO_DIR" || { t Error "Failed to change directory to $DOTFILES_REPO_DIR. Aborting."; exit 1; }
+        cd "$DOTFILES_REPO_DIR" || { t Error "Failed to change directory to $DOTFILES_REPO_DIR. Aborting."; return 1; }
         printf "\033[1A\r\033[K"
 
         local stashed_changes=false
@@ -987,7 +987,7 @@ function clone_or_pull_dotfiles() {
                 t Error "Failed to stash uncommitted changes. Aborting pull."
                 # Return to home directory before exiting on error
                 cd "$HOME" || { t Error "Failed to return to home directory after stash error."; }
-                exit 1
+                return 1
             fi
         fi
 
@@ -1004,7 +1004,7 @@ function clone_or_pull_dotfiles() {
             # Return to home directory before exiting on error
             cd "$HOME" || { t Error "Failed to return to home directory after pull error."; }
             printf "\033[1A\r\033[K"
-            exit 1
+            return 1
         fi
 
         if $reset_bash; then
@@ -1028,11 +1028,11 @@ function clone_or_pull_dotfiles() {
         mkdir -p "$DOTFILES_REPO_DIR"
         if ! git clone "$DOTFILES_REPO" "$DOTFILES_REPO_DIR"; then
             t Error "Failed to clone ${ERR}dotfiles from${NC} '$DOTFILES_REPO'. Please check the URL and your network."
-            exit 1
+            return 1
         fi
     fi
     # Always return to home directory at the end of the function
-    cd "$HOME" || { t Error "Failed to return to home directory."; exit 1; }
+    cd "$HOME" || { t Error "Failed to return to home directory."; return 1; }
     printf "\033[1A\r\033[K"
 }
 

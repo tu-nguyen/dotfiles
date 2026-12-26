@@ -530,6 +530,30 @@ cpp() {
     fi
 }
 
+# Symlink a file into place, backing up a different file already there
+_link() {
+    local src="$1"
+    local dest="$2"
+    local backup_dir="$DOTFILES_CONFIG_DIR/backups"
+
+    if [[ ! -e "$src" ]]; then
+        t ERR "Cannot link, file not found: $src"
+        return 1
+    fi
+
+    mkdir -p "$(dirname "$dest")"
+    if [[ -e "$dest" && ! -L "$dest" ]] && ! cmp -s "$src" "$dest"; then
+        mkdir -p "$backup_dir"
+        command mv "$dest" "$backup_dir/$(basename "$dest").$(date +%Y%m%d-%H%M%S)"
+        t WARN "Backed up existing $(basename "$dest") to $backup_dir"
+    fi
+
+    command ln -sfn "$src" "$dest"
+    t OK "Linked $dest"
+}
+
+ # Copy and go to the directory
+
 # Copy and go to the directory
 cpg () {
 	if [ -d "$2" ];then

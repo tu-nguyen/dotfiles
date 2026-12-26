@@ -107,6 +107,13 @@ if ! command -v cdcd &> /dev/null; then
     alias cdcd='cd ~/.config/dotfiles'
     alias cdcf='cdcd'
 fi
+alias cd-dot='builtin cd "$DOTFILES_REPO_DIR" && ls'
+alias cd-dotfile='cd-dot'
+alias cd-dotfiles='cd-dot'
+# graphviz installs a real 'dot' command, don't shadow it
+if ! type -P dot &> /dev/null; then
+    alias dot='cd-dot'
+fi
 alias wp='cd ~/workplace'
 alias cdwp='wp'
 if ! command -v bd &> /dev/null; then
@@ -267,8 +274,7 @@ function fkill() {
     [[ -n "$pid" ]] && kill "$pid"
 }
 alias k='fkill'
-# TODO: fix command not found output
-if ! command -v cpu &> /dev/null; then
+if ! command -v cpu &> /dev/null && type -P wmic.exe &> /dev/null; then
     cpu_speed_mhz=$(wmic.exe cpu get MaxClockSpeed 2>/dev/null | tail -n +2 | tr -d '\r' | xargs)
     alias cpu="$(echo "$cpu_speed_mhz" | awk '{printf "%.3f", $1/1000}')Ghz"
 fi

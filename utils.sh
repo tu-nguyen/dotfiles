@@ -22,10 +22,14 @@ _reset_prompt() {
     _prompt "Are you sure you want to ${H}$config${NC}? This may ${RED}erase existing data${NC}."
 }
 
-# Function to copy and source (cpp from setup/bash/bash_functions)
-_cp_and_src() {
-    cpp -s "$@"
-}
+# # Function to copy and source (cpp from setup/bash/bash_functions)
+# _cp_and_src() {
+#     cpp -s "$@"
+# }
+# Function to symlink and source (_link from setup/bash/bash_functions)
+_link_and_src() {
+    _link "$1" "$2" && . "$2"
+ }
 
 # Function to convert color, mainly for starship atm
 _convert_hex_to_ansi() {
@@ -409,25 +413,25 @@ reset_bashrc() {
     if ! _reset_prompt "reset .bashrc"; then return 0; fi
     t OK "${OK}Starting ${H}bash${OK} reset.${NC}"
 
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_style" "$DOTFILES_CONFIG_DIR/.bash_style"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_t" "$DOTFILES_CONFIG_DIR/.bash_t"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/init" "$DOTFILES_CONFIG_DIR/.init"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_aliases" "$DOTFILES_CONFIG_DIR/.bash_aliases"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_docker" "$DOTFILES_CONFIG_DIR/.bash_docker"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_functions" "$DOTFILES_CONFIG_DIR/.bash_functions"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_exports" "$DOTFILES_CONFIG_DIR/.bash_exports"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_motd" "$DOTFILES_CONFIG_DIR/.bash_motd"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_tt" "$DOTFILES_CONFIG_DIR/.bash_tt"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bashrc" "$HOME/.bashrc"
-    _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_profile" "$HOME/.bash_profile"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_style" "$DOTFILES_CONFIG_DIR/.bash_style"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_t" "$DOTFILES_CONFIG_DIR/.bash_t"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/init" "$DOTFILES_CONFIG_DIR/.init"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_aliases" "$DOTFILES_CONFIG_DIR/.bash_aliases"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_docker" "$DOTFILES_CONFIG_DIR/.bash_docker"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_functions" "$DOTFILES_CONFIG_DIR/.bash_functions"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_exports" "$DOTFILES_CONFIG_DIR/.bash_exports"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_motd" "$DOTFILES_CONFIG_DIR/.bash_motd"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_tt" "$DOTFILES_CONFIG_DIR/.bash_tt"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bashrc" "$HOME/.bashrc"
+    _link_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_profile" "$HOME/.bash_profile"
 
-    echo "" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
-    echo "alias cd-dot='builtin cd $DOTFILES_REPO_DIR && ls'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
-    echo "alias cd-dotfile='cd-dot'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
-    echo "alias cd-dotfiles='cd-dot'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
-    if ! command -v graphviz &> /dev/null; then
-        echo "alias dot='cd-dot'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
-    fi
+    # echo "" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
+    # echo "alias cd-dot='builtin cd $DOTFILES_REPO_DIR && ls'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
+    # echo "alias cd-dotfile='cd-dot'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
+    # echo "alias cd-dotfiles='cd-dot'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
+    # if ! command -v graphviz &> /dev/null; then
+    #     echo "alias dot='cd-dot'" >> "$DOTFILES_CONFIG_DIR/.bash_aliases"
+    # fi
 
     . "$DOTFILES_CONFIG_DIR/.bash_aliases"
 
@@ -457,7 +461,7 @@ reset_vimrc() {
     if ! _reset_prompt "reset .vimrc"; then return 0; fi
     t OK "${OK}Starting ${H}vim${OK} reset.${NC}"
 
-    cpp "$DOTFILES_REPO_DIR/setup/vim/vimrc" "$HOME/.vimrc"
+    _link "$DOTFILES_REPO_DIR/setup/vim/vimrc" "$HOME/.vimrc"
 
     if [ ! -f ~/.vim/autoload/plug.vim ]; then
         t "Installing ${HDR_F}Vim-Plug${NC}.."

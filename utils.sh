@@ -260,7 +260,7 @@ _install_starship() {
             t OK "${HDR_F}$(starship -V)${NC} is already installed at ${SUB_F}$(command -v starship)${NC}"
         fi
     elif [[ "$OS_TYPE" == "macos" ]]; then
-        _install_mac_package starship
+        _install_mac_packages starship
     fi
 }
 
@@ -406,7 +406,7 @@ reset_pre() {
 }
 
 reset_bashrc() {
-    if ! _reset_prompt "run .bashrc"; then return 0; fi
+    if ! _reset_prompt "reset .bashrc"; then return 0; fi
     t OK "${OK}Starting ${H}bash${OK} reset.${NC}"
 
     _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_style" "$DOTFILES_CONFIG_DIR/.bash_style"
@@ -454,7 +454,7 @@ reset_bashrc() {
 
 reset_vimrc() {
     # TODO: replace with nvim?
-    if ! _reset_prompt "run .vimrc"; then return 0; fi
+    if ! _reset_prompt "reset .vimrc"; then return 0; fi
     t OK "${OK}Starting ${H}vim${OK} reset.${NC}"
 
     cpp "$DOTFILES_REPO_DIR/setup/vim/vimrc" "$HOME/.vimrc"
@@ -471,7 +471,7 @@ reset_vimrc() {
 }
 
 reset_git_config() {
-    if ! _reset_prompt "run .gitconfig"; then return 0; fi
+    if ! _reset_prompt "reset .gitconfig"; then return 0; fi
     t OK "${OK}Starting ${H}git${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/git/git_config_setup.sh
@@ -481,7 +481,7 @@ reset_git_config() {
 }
 
 reset_vscode_config() {
-    if ! _reset_prompt "run the vscode configs"; then return 0; fi
+    if ! _reset_prompt "reset the vscode configs"; then return 0; fi
     t OK "${OK}Starting ${H}vscode${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/vscode/vscode_config_setup.sh
@@ -491,7 +491,7 @@ reset_vscode_config() {
 }
 
 reset_wsl_config() {
-    if ! _reset_prompt "run the wsl configs"; then return 0; fi
+    if ! _reset_prompt "reset the wsl configs"; then return 0; fi
     t OK "${OK}Starting ${H}wsl${OK} reset.${NC}"
 
     if [[ "$OS_TYPE" != "wsl" ]]; then

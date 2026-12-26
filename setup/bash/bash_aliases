@@ -261,7 +261,7 @@ fi
 alias folderssort='find . -maxdepth 1 -type d -print0 | xargs -0 du -sk | sort -rn'
 alias mountedinfo='df -hT'
 # alias fkill="ps -e | fzf | awk '{print $1}' | xargs kill"
-fkill() {
+function fkill() {
     local pid
     pid=$(command ps -eo pid,comm,args | fzf | awk '{print $1}')
     [[ -n "$pid" ]] && kill "$pid"

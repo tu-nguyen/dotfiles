@@ -109,7 +109,7 @@ function _load_config() {
 
     if [[ ! -d "$DOTFILES_CONFIG_DIR" && ! -d "$DOTFILES_REPO_DIR" ]]; then
         echo -e "\e[31m[ ERR  ]\e[0m Configuration file not found at $DOTFILES_CONFIG_FILE" or "$DOTFILES_REPO_DIR" >&2
-        return 1 2>/dev/null || return 1
+        return 1
     fi
 
     if [[ -f "$DOTFILES_CONFIG_DIR/.init" ]]; then

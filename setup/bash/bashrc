@@ -75,7 +75,7 @@ if [[ -d "$DOTFILES_CONFIG_DIR" ]]; then
             # If it takes longer than 50ms, scream pls
             # (50ms is barely noticeable, 100ms is when I'll punch my monitor)
             if (( duration > 50 )); then
-                printf "${FILE_F}%-20s${NC} took ${RED}%0.2fms${NC}\n" "$(basename "$file")" "$duration"
+                printf "${FILE_F}%-20s${NC} took ${RED}%dms${NC}\n" "$(basename "$file")" "$duration"
             fi
         fi
     done

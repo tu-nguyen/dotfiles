@@ -55,14 +55,14 @@ function dkrmif() {
 
 # Load a docker image from tar
 dkimport () {
+	local image="${1:-docker_image_backup.tar}"
 	if [ -z "$1" ]; then
-		t WARNING "no arg given, defaulting to 'docker_image_backup.tar'"
-		$1="docker_image_backup.tar"
+		t WARNING "no arg given, defaulting to '$image'"
 	else
-		t "importing ${1}"
+		t "importing $image"
 	fi
 
-	docker load -i $1
+	docker load -i "$image"
 }
 
 # # Docker prep
@@ -79,12 +79,12 @@ dkimport () {
 
 # Docker build
 function dkbuild() {
-	docker-compose build --no-cache $@
+	docker-compose build --no-cache "$@"
 }
 
 # Docker up
 function dkup() {
-	docker-compose up -d $@
+	docker-compose up -d "$@"
 }
 
 # Docker down
@@ -95,7 +95,7 @@ function dkdown() {
 # Docker buildup
 function dkbuildup() {
 	docker-compose build --no-cache
-	docker-compose up -d $@
+	docker-compose up -d "$@"
 }
 
 # Run stop, rmi, and prunes

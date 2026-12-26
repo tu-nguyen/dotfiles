@@ -24,7 +24,7 @@ cpp "$TEMP_DIRENV_TOML" "$DIRENV_DEST_FILE"
 # ------------------------------------------
 # direnvrc
 # ------------------------------------------
-cpp "$DOTFILES_REPO_DIR/setup/bash/direnv/direnvrc" "$HOME/.config/direnv/direnvrc"
+_link "$DOTFILES_REPO_DIR/setup/bash/direnv/direnvrc" "$HOME/.config/direnv/direnvrc"
 
 # ------------------------------------------
 # Update direnv.toml's whitelist

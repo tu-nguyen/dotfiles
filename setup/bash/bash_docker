@@ -103,7 +103,7 @@ dkclean() {
 	dkstop
 	docker container prune -f
 	dkrmif
-	docker volume prune -af
+	# docker volume prune -af  # This will wipe local db without asking..
 	docker builder prune -af
 	docker system df
 }

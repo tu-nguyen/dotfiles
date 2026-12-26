@@ -89,7 +89,7 @@ fi
 
 # cat
 alias qat="$(command -v cat)"
-alias cat="$(command -v batcat || command -v bat || echo 'cat') --paging=never --force-colorization"
+alias cat="$(command -v batcat || command -v bat || echo 'cat') --paging=never"
 alias p='cat'
 
 # cd
@@ -199,8 +199,8 @@ if [ "$OS_TYPE" = 'linux' ]; then
 fi
 
 # lang
-alias gcc='gcc-6'
-alias g++='g++-6'
+# alias gcc='gcc-6'
+# alias g++='g++-6'
 alias rb='ruby'
 alias py='python3'
 # # python and uv
@@ -256,11 +256,16 @@ alias wc='wc -l -w -c'
 alias tree='eza --tree --level=2 --icons'
 alias treed='eza --tree --level=2 --icons --only-dirs'
 if ! command -v folders &> /dev/null; then
-    alias folders='du -h --max-depth=1'
+    alias folders='command du -h --max-depth=1'
 fi
 alias folderssort='find . -maxdepth 1 -type d -print0 | xargs -0 du -sk | sort -rn'
 alias mountedinfo='df -hT'
-alias fkill="ps -e | fzf | awk '{print $1}' | xargs kill"
+# alias fkill="ps -e | fzf | awk '{print $1}' | xargs kill"
+fkill() {
+    local pid
+    pid=$(command ps -eo pid,comm,args | fzf | awk '{print $1}')
+    [[ -n "$pid" ]] && kill "$pid"
+}
 alias k='fkill'
 # TODO: fix command not found output
 if ! command -v cpu &> /dev/null; then

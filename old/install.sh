@@ -155,6 +155,8 @@ show_menu() {
 
 t "Setting up configuration files.."
 
+chmod 600 $DEFAULT_DOTFILES_CONFIG_FILE
+
 # if [[ -z "$target" ]]; then
 if [[ $# -eq 0 ]]; then
     # User input loop

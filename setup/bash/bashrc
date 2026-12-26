@@ -255,6 +255,9 @@ if command -v starship &> /dev/null; then
     }
 
     eval "$(starship init bash)"
+
+    # Runs after starship, so the testytest marker works with every theme
+    [[ "$PROMPT_COMMAND" == *_testytest_prompt* ]] || PROMPT_COMMAND="$PROMPT_COMMAND; _testytest_prompt"
 fi
 
 # dircolors

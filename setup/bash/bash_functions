@@ -1253,6 +1253,126 @@ function grn() {
     fi
 }
 
+# Stash new uncommitted files outside the repo, run again to copy them back (demo prep)
+function testytest() {
+    local root name base store origin active file dir
+    local count=0 skipped=0 files=()
+
+    root=$(git rev-parse --show-toplevel 2>/dev/null)
+    if [[ -z "$root" ]]; then
+        t ERROR "Not inside a git repository"
+        return 1
+    fi
+
+    name=$(basename "$root")
+    base="$HOME/.config/dotfiles/_testytest"
+    store="$base/$name"
+    origin="$base/.$name.origin"
+    active="$base/.$name.active"  # exists while the demo files are in the repo, see _testytest_prompt
+
+    # First run: only create the directory
+    if [[ ! -d "$store" ]]; then
+        mkdir -p "$store" && printf '%s\n' "$root" > "$origin" || return 1
+        t SUCCESS "Created ${H2}$store${NC}"
+        t INFO "Run testytest again to move new uncommitted files there"
+        return 0
+    fi
+
+    # Two repos can share a name, don't mix up their files
+    if [[ -f "$origin" && "$(command cat "$origin")" != "$root" ]]; then
+        t ERROR "$store belongs to $(command cat "$origin")"
+        t INFO "If that repo moved here, delete $origin and try again"
+        return 1
+    fi
+    [[ -f "$origin" ]] || printf '%s\n' "$root" > "$origin"
+
+    # New files in the repo: move them to the store, overwriting older copies.
+    # Untracked files (.gitignore respected), then new files that were only staged
+    while IFS= read -r -d '' file; do
+        if [[ "$file" == */ ]]; then
+            t WARNING "Skipped $file, it is its own git repository"
+        elif [[ -e "$root/$file" || -L "$root/$file" ]]; then
+            files+=("$file")
+        fi
+    done < <(
+        git -C "$root" ls-files -z --others --exclude-standard
+        git -C "$root" diff -z --cached --name-only --no-renames --diff-filter=A
+    )
+
+    if (( ${#files[@]} > 0 )); then
+        for file in "${files[@]}"; do
+            # mv would follow a link or move into a folder instead of replacing it
+            [[ -L "$store/$file" ]] && command rm -f "$store/$file"
+            if [[ -d "$store/$file" ]] || ! { mkdir -p "$(dirname "$store/$file")" && command mv -f "$root/$file" "$store/$file"; }; then
+                t ERROR "Could not move $file"
+                skipped=$((skipped + 1))
+                continue
+            fi
+            # Unstage it, otherwise a commit would still include it
+            git -C "$root" rm --cached -q -f --ignore-unmatch -- ":(literal)$file"
+
+            # Remove folders this left empty, but never the one you are in
+            dir=$(dirname "$root/$file")
+            while [[ "$dir" != "$root" && "$PWD/" != "$dir/"* ]] && rmdir "$dir" 2>/dev/null; do
+                dir=$(dirname "$dir")
+            done
+
+            printf '  %s\n' "$file"
+            count=$((count + 1))
+        done
+        t SUCCESS "Stashed $count file(s): ${H2}$root${NC} -> ${H2}$store${NC}"
+        (( skipped == 0 )) || return 1
+        command rm -f "$active"
+        t INFO "testytest mode ${H2}off${NC}"
+        return 0
+    fi
+
+    # Nothing new in the repo: copy the stored files back, the store keeps its copies
+    while IFS= read -r -d '' file; do
+        file="${file#"$store"/}"
+        if [[ -e "$root/$file" || -L "$root/$file" ]]; then
+            cmp -s "$store/$file" "$root/$file" && continue
+            t WARNING "Skipped $file, the repo has a different version"
+            skipped=$((skipped + 1))
+        elif mkdir -p "$(dirname "$root/$file")" && command cp -pP "$store/$file" "$root/$file"; then
+            printf '  %s\n' "$file"
+            count=$((count + 1))
+        else
+            t ERROR "Could not copy $file"
+            skipped=$((skipped + 1))
+        fi
+    done < <(find "$store" \( -type f -o -type l \) -print0)
+
+    if (( count > 0 )); then
+        printf '%s\n' "$root" > "$active"
+        t SUCCESS "Restored $count file(s): ${H2}$store${NC} -> ${H2}$root${NC}"
+        t INFO "testytest mode ${H2}on${NC}"
+    elif (( skipped == 0 )); then
+        command rm -f "$active"
+        t INFO "No new uncommitted files in ${H2}$name${NC}, and nothing to restore"
+    fi
+    (( skipped == 0 ))
+}
+
+# Mark the prompt while testytest files are in the current repo (runs after starship builds PS1)
+_testytest_prompt() {
+    local active root here="" badge='\[\e[1;30;43m\] TESTYTEST \[\e[0m\] '
+    for active in "$HOME/.config/dotfiles/_testytest"/.*.active; do
+        [[ -f "$active" ]] || continue
+        [[ -n "$here" ]] || here=$(pwd -P)
+        IFS= read -r root < "$active"
+        if [[ -n "$root" && "$here/" == "$root/"* ]]; then
+            # Some themes start with a blank line, keep the badge below it
+            if [[ "$PS1" == $'\n'* ]]; then
+                PS1=$'\n'"$badge${PS1#$'\n'}"
+            else
+                PS1="$badge$PS1"
+            fi
+            return
+        fi
+    done
+}
+
 # ------------------------------------------
 # Azure Functions
 # ------------------------------------------

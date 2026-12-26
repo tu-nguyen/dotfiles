@@ -236,6 +236,7 @@ gb||recent branches
 gbr||branches and what they track
 gbd|branch|delete a branch
 grn|old new|rename a branch
+testytest||stash or restore new files
 gl||last commit
 gcl||last commit and files changed
 * gll||commit graph

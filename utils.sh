@@ -354,10 +354,7 @@ _install_vs_code() {
 
 reset_pre() {
     t IMPORTANT "This should be ran at least once!"
-    _reset_prompt "run pre_setup"
-    if [[ $RETURN -ne 0 ]]; then
-        return 0
-    fi
+    if ! _reset_prompt "run pre_setup"; then return 0; fi
     t OK "${OK}Starting ${H}pre-config${OK} reset.${NC}"
 
     mkdir -p "$HOME/.config"
@@ -409,10 +406,7 @@ reset_pre() {
 }
 
 reset_bashrc() {
-    _reset_prompt "reset .bashrc" "$1"
-    if [[ $RETURN -ne 0 ]]; then
-        return 0
-    fi
+    if ! _reset_prompt "run .bashrc"; then return 0; fi
     t OK "${OK}Starting ${H}bash${OK} reset.${NC}"
 
     _cp_and_src "$DOTFILES_REPO_DIR/setup/bash/bash_style" "$DOTFILES_CONFIG_DIR/.bash_style"
@@ -460,9 +454,7 @@ reset_bashrc() {
 
 reset_vimrc() {
     # TODO: replace with nvim?
-    if ! _reset_prompt "reset .vimrc"; then
-        return 0
-    fi
+    if ! _reset_prompt "run .vimrc"; then return 0; fi
     t OK "${OK}Starting ${H}vim${OK} reset.${NC}"
 
     cpp "$DOTFILES_REPO_DIR/setup/vim/vimrc" "$HOME/.vimrc"
@@ -479,9 +471,7 @@ reset_vimrc() {
 }
 
 reset_git_config() {
-    if ! _reset_prompt "reset .gitconfig"; then
-        return 0
-    fi
+    if ! _reset_prompt "run .gitconfig"; then return 0; fi
     t OK "${OK}Starting ${H}git${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/git/git_config_setup.sh
@@ -491,9 +481,7 @@ reset_git_config() {
 }
 
 reset_vscode_config() {
-    if ! _reset_prompt "reset the vscode configs"; then
-        return 0
-    fi
+    if ! _reset_prompt "run the vscode configs"; then return 0; fi
     t OK "${OK}Starting ${H}vscode${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/vscode/vscode_config_setup.sh
@@ -503,9 +491,7 @@ reset_vscode_config() {
 }
 
 reset_wsl_config() {
-    if ! _reset_prompt "reset the wsl configs"; then
-        return 0
-    fi
+    if ! _reset_prompt "run the wsl configs"; then return 0; fi
     t OK "${OK}Starting ${H}wsl${OK} reset.${NC}"
 
     if [[ "$OS_TYPE" != "wsl" ]]; then
@@ -520,9 +506,7 @@ reset_wsl_config() {
 }
 
 reset_registry() {
-    if ! _reset_prompt "reset the registry entries"; then
-        return 0
-    fi
+    if ! _reset_prompt "reset the registry entries"; then return 0; fi
 
     if [[ "$OS_TYPE" != "wsl" ]]; then
         t ERR "This function is only for ${RED}wsl${NC}. Skipping registry reset."
@@ -538,9 +522,7 @@ reset_registry() {
 }
 
 reset_ps() {
-    if ! _reset_prompt "reset the ps profile"; then
-        return 0
-    fi
+    if ! _reset_prompt "reset the ps profile"; then return 0; fi
 
     if [[ "$OS_TYPE" != "wsl" ]]; then
         t ERROR "This function is only for ${ERR}WSL${NC}. Skipping WSL configuration reset."
@@ -555,9 +537,7 @@ reset_ps() {
 }
 
 reset_firefox() {
-    if ! _reset_prompt "reset the firefox configs"; then
-        return 0
-    fi
+    if ! _reset_prompt "reset the firefox configs"; then return 0; fi
     t OK "${OK}Starting ${H}firefox config${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/firefox/firefox_setup.sh
@@ -567,9 +547,7 @@ reset_firefox() {
 }
 
 reset_macos_config() {
-    if ! _reset_prompt "reset the macos configs"; then
-        return 0
-    fi
+    if ! _reset_prompt "reset the macos configs"; then return 0; fi
 
     if [[ "$OS_TYPE" != "macos" ]]; then
         t WARN "This function is only for ${RED}macos${NC}. Skipping macos configuration reset."

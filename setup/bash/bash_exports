@@ -38,6 +38,17 @@ export JAVA_HOME="/usr"
 # export PYTHONPATH="$(which python3):$PYTHONPATH"
 
 # ------------------------------------------
+# Windows Specifics
+# ------------------------------------------
+if [[ "$OS_TYPE" == "wsl" ]]; then
+    path_append "/c/Windows/System32"
+    path_append "/c/Windows"
+    path_append "/c/Windows/System32/WindowsPowerShell/v1.0"
+    path_append "/c/Users/valcr/AppData/Local/Programs/Microsoft VS Code/bin"
+    path_append "/c/Program Files/Docker/Docker/resources/bin"
+fi
+
+# ------------------------------------------
 # macos Specifics (Darwin)
 # ------------------------------------------
 if [[ "$(uname)" == "Darwin" ]]; then

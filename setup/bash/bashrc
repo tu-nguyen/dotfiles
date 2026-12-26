@@ -70,12 +70,11 @@ if [[ -d "$DOTFILES_CONFIG_DIR" ]]; then
             end_time=$EPOCHREALTIME
 
             # Calculate duration in ms (1 second = 1000ms)
-            # Using simple math via $(( )) for integer comparison
-            duration=$(echo "$end_time - $start_time" | awk '{print $1 * 1000}')
+            duration=$(( (${end_time/./} - ${start_time/./}) / 1000 ))
 
             # If it takes longer than 50ms, scream pls
             # (50ms is barely noticeable, 100ms is when I'll punch my monitor)
-            if (( duration_ms > 50 )); then
+            if (( duration > 50 )); then
                 printf "${FILE_F}%-20s${NC} took ${RED}%0.2fms${NC}\n" "$(basename "$file")" "$duration"
             fi
         fi

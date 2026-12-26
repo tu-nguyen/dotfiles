@@ -35,7 +35,7 @@ else
     t "copying ${FILE_F}$SOURCE_CONF${NC} for wsl"
 fi
 
-sudo cpp $SOURCE_CONF $TARGET_CONF
+sudo install -m 644 "$SOURCE_CONF" "$TARGET_CONF"
 
 # Verify the copy was successful
 if [ $? -eq 0 ]; then

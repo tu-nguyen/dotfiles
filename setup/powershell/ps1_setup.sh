@@ -26,7 +26,7 @@ src=$DOTFILES_REPO_DIR/setup/powershell/Microsoft.PowerShell_profile.ps1
 
 raw_profile=$(powershell.exe -NoProfile -NonInteractive -Command "\$PROFILE" | tr -d '\r\n')
 
-dest=$raw_profile
+dest=$(wslpath -u "$raw_profile")
 
 if [[ -f "$dest" ]]; then
     t "Replacing profile.ps1 for PowerShell"

@@ -137,6 +137,8 @@ if [ -f .env ]; then
     echo "[ INFO ] Configuration loaded from .env"
     if [ "$OS_TYPE" = 'linux' ]; then
         export $(grep -v '^#' .env | xargs -d '\n')
+    elif [ "$OS_TYPE" = 'wsl' ]; then
+        export $(grep -v '^#' .env | xargs -d '\n')
     elif [ "$OS_TYPE" = 'macos' ]; then
         export $(grep -v '^#' .env | xargs -0)
     fi
@@ -182,6 +184,10 @@ if [[ "$DOTFILES_ENV_LOADED" == "false" ]]; then
     fi
 fi
 
+# The config can hold API tokens, so keep it private
+if [[ -f "$DOTFILES_CONFIG_FILE" ]]; then
+    chmod 600 "$DOTFILES_CONFIG_FILE"
+fi
 
 # ------------------------------------------
 # Pre-Reqs

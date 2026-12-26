@@ -1,105 +1,29 @@
-/* ------ THEME VARIABLES ------ */
-:root {
-    --bg-dark: #0a0a0a;
-    --bg-surface: #0a0a0a;
-    --bg-sidebar: #0a0a0a;
-    --pastel-pink: #f9c8d9;
-    --pastel-blue: #b0e2ff;
-    --text-main: #e0e0e0;
-}
+/* Firefox's own interface only. Tree Style Tab's sidebar is an extension page
+ * that this file cannot reach; its styles live in treestyletab.css. */
 
 /* ------ HIDE DEFAULT TABS ------ */
 #TabsToolbar {
     visibility: collapse !important;
 }
 
-#tabs-newtab-button:hover {
-    background-color: rgba(255, 255, 255, 0.1) !important;
+/* ------ WINDOW BUTTONS ------ */
+
+/* Hiding the tab bar also hides minimize/maximize/close, so show the copy in
+ * the address bar row. Skipped while the menu bar is always visible, because
+ * the menu bar then has its own. */
+:root[customtitlebar]:not([mini-window]) #toolbar-menubar:is([autohide], [collapsed]) ~ #nav-bar > .titlebar-buttonbox-container,
+:root[inFullscreen]:not([mini-window]) #nav-bar > .titlebar-buttonbox-container {
+    display: flex !important;
 }
 
+/* Let empty space in the address bar row drag the window. */
+:root[customtitlebar] #nav-bar {
+    -moz-window-dragging: drag;
+}
+
+/* ------ SIDEBAR ------ */
+
+/* Shown while the sidebar page loads. Matches --theme-bg in treestyletab.css. */
 #sidebar {
-    width: 100% !important;
-    height: 100% !important;
-    flex-grow: 1 !important;
-    background-color: var(--bg-sidebar) !important;
-}
-
-/* ------ TREE STYLE TAB UI ENHANCEMENTS ------ */
-
-/* Background of the entire sidebar */
-#tabbar {
-    background-color: var(--bg-dark) !important;
-    border: none !important;
-}
-
-/* General Tab Styling */
-.tab {
-    background-color: transparent !important;
-    border: none !important;
-    transition: all 0.2s ease;
-}
-
-#tabbar, .tab {
-  background-color: var(--bg-sidebar) !important;
-}
-
-/* Active Tab: Pastel Pink Highlight */
-.tab.active {
-    background-color: rgba(249, 200, 217, 0.1) !important;
-    box-shadow: inset 4px 0 0 var(--pastel-pink) !important;
-}
-
-.tab.active .label {
-    color: var(--pastel-pink) !important;
-    font-weight: 600;
-}
-
-/* Unread/Unloaded Tabs: Pastel Blue Accent */
-.tab.unread .label {
-    color: var(--pastel-blue) !important;
-    font-style: italic;
-}
-
-.tab.discarded {
-    opacity: 0.6;
-}
-
-/* Hover State: Subtle Blue Highlight */
-.tab:hover:not(.active) {
-    background-color: rgba(176, 226, 255, 0.05) !important;
-    box-shadow: inset 2px 0 0 var(--pastel-blue) !important;
-}
-
-/* Progress bar (loading) */
-.tab .progress-bar {
-    background-color: var(--pastel-pink) !important;
-}
-
-/* ------ CLEANER INDICATORS ------ */
-
-/* Replace standard sound icons with colored dots or cleaner emojis */
-.tab.audible .favicon::after {
-    content: '•';
-    color: var(--pastel-pink);
-    position: absolute;
-    bottom: -5px;
-    right: -2px;
-    font-size: 1.2em;
-}
-
-/* Hide the bulky sound button since we have the indicator /
-/* Adjust style for tab that has sound playing. */
-.tab.sound-playing .favicon::after,
-.tab.muted .favicon::after {
-    content: '🔊';
-    z-index: var(--favicon-base-z-index);
-    position: absolute;
-    font-size: 0.5em;
-    bottom: -0.35em;
-    right: -0.7em;
-}
-
-/* Adjust style for tab that is muted. */
-.tab.muted .favicon::after {
-    content: '🔇';
+    background-color: #0a0a0a !important;
 }

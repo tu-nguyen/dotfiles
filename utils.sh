@@ -217,9 +217,9 @@ _install_fira_font() {
             local ps1_path="$win_temp/install_choco_fira.ps1"
             local win_ps1_path="C:\\Users\\Public\\install_choco_fira.ps1"
 
-            # Write the ps1 file using a 'quoted' heredoc (qat << 'EOF')
+            # Write the ps1 file using a 'quoted' heredoc (cat << 'EOF')
             # this ensures bash does NOT touch any backslashes or variables inside.
-            qat << 'EOF' > "$ps1_path"
+            command cat << 'EOF' > "$ps1_path"
 Set-Location C:\
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 
@@ -489,7 +489,10 @@ reset_vscode_config() {
     t OK "${OK}Starting ${H}vscode${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/vscode/vscode_config_setup.sh
-    $DOTFILES_REPO_DIR/setup/vscode/vscode_config_setup.sh || t WARNING "Some error occured during reset_vscode_config()"
+    if ! $DOTFILES_REPO_DIR/setup/vscode/vscode_config_setup.sh; then
+        t WARNING "Some error occured during reset_vscode_config()"
+        return 0 # install.sh runs with set -e; keep going with the other resets
+    fi
 
     t SUCCESS "${SUCCESS}Function to ${HDR_F}reset_vscode_config()${SUCCESS} completed!!${NC}"
 }
@@ -535,7 +538,10 @@ reset_ps() {
     t OK "${OK}Starting ${H}ps${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/powershell/ps1_setup.sh
-    $DOTFILES_REPO_DIR/setup/powershell/ps1_setup.sh  || t WARNING "Some error occured during reset_ps()"
+    if ! $DOTFILES_REPO_DIR/setup/powershell/ps1_setup.sh; then
+        t WARNING "Some error occured during reset_ps()"
+        return 0 # install.sh runs with set -e; keep going with the other resets
+    fi
 
     t SUCCESS "${SUCCESS}Function to ${HDR_F}reset_ps()${SUCCESS} completed!!${NC}"
 }
@@ -545,7 +551,10 @@ reset_firefox() {
     t OK "${OK}Starting ${H}firefox config${OK} reset.${NC}"
 
     chmod +x $DOTFILES_REPO_DIR/setup/firefox/firefox_setup.sh
-    $DOTFILES_REPO_DIR/setup/firefox/firefox_setup.sh || t WARNING "Some error occured during reset_firefox()"
+    if ! $DOTFILES_REPO_DIR/setup/firefox/firefox_setup.sh; then
+        t WARNING "Some error occured during reset_firefox()"
+        return 0 # install.sh runs with set -e; keep going with the other resets
+    fi
 
     t SUCCESS "${SUCCESS}Function to ${HDR_F}reset_firefox()${SUCCESS} completed!!${NC}"
 }

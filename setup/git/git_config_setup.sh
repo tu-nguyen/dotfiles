@@ -33,7 +33,7 @@ git config --global alias.cl "show --stat"              # show changes in last c
 # checkout & branching aliases
 git config --global alias.co "checkout"
 git config --global alias.cob "checkout -b"
-git config --global alias.coB "checkout -B"
+git config --global alias.cobf "checkout -B"            # create, or reset if it exists (alias names ignore case, so not coB)
 git config --global alias.br "branch -vv"               # branch list with remote tracking info
 git config --global alias.f "fetch"                     # fetch
 

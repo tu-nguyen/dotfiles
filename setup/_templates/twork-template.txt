@@ -8,7 +8,7 @@
 # ------------------------------------------
 function tworktt() {
     printf "${HDR_F}twork cheatsheet${NC}\n"
-    printf "%s\n" H"$br"
+    printf "%s\n" "$br"
     printf "${SUB_F}cd${NC}\n"
     printf "  ${KEY_F}cd0${NC} or ${KEY_F}cd-example1${NC}\n"
     printf "  ${KEY_F}cd1${NC} or ${KEY_F}cd-example2${NC}\n"
@@ -35,9 +35,9 @@ alias cd-example1='cd0'
 alias cd1="cd /location/of/example2"
 alias cd-example2='cd1'
 alias cd2="cd /location/of/example3"
-alias cd-example1='cd2'
+alias cd-example3='cd2'
 alias cd3="cd /location/of/example4"
-alias cd-example4='cd4'
+alias cd-example4='cd3'
 alias qs="ssh something@something.com"
 alias ssh-example1='ssh example1@123.45.6789'
 alias ssh-example2='az ssh vm --ip example2.canadacentral.cloudapp.azure.com'

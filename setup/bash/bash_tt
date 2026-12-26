@@ -23,135 +23,388 @@ function print_tt() {
 
     /^#/ { comment = $0; next }
 
-    /^[a-zA-Z_][a-zA-Z0-9_]* *\(\) *\{/ {
+    /^(function +)?[a-zA-Z_][a-zA-Z0-9_-]* *\(\)/ {
+        name = $0
+        sub(/^function +/, "", name)
+        sub(/ *\(.*/, "", name)
+
         # Skip internal/hook functions
-        if ($0 ~ /^((pre|post)_r) *\(\)/) {
-            comment=""
-            next
+        if (name !~ /^_/ && name !~ /^(pre|post)_r$/) {
+            # Clean up the comment (remove # and leading spaces)
+            sub(/^#+ */, "", comment)
+
+            # %-20s ensures the function name column stays aligned
+            printf "  %s%-20s%s %s→%s %s\n", key_f, name, nc, h2, nc, comment
         }
-
-        # Clean up the comment (remove # and leading spaces)
-        gsub(/^# *|^## */, "", comment)
-
-        # Extract function name
-        match($0, /^[a-zA-Z_][a-zA-Z0-9_]*/)
-        func_name = substr($0, RSTART, RLENGTH)
-
-        # Print using the passed variables
-        # %-20s ensures the function name column stays aligned
-        printf "  %s%-20s%s %s→%s %s\n", key_f, func_name, nc, h2, nc, comment
         comment=""
-    }' "$file"
+        next
+    }
+
+    # A comment only belongs to the function right below it
+    NF { comment="" }
+    ' "$file"
 }
 
 # ------------------------------------------
 # Main tts
 # ------------------------------------------
 
+# Every cheatsheet: command|description|name to use with ttcli
+TT_SHEETS=(
+    "btt|bash|bash"
+    "vtt|vim|vim"
+    "gtt|git|git"
+    "gttt|git aliases|aliases"
+    "gref|how git works|gitref"
+    "sshtt|ssh|ssh"
+    "dktt|docker|docker"
+    "dctt|docker-compose|compose"
+    "pytt|python|python"
+    "djtt|django|django"
+    "makett|makefile|make"
+    "fdtt|fd, find files|fd"
+    "rgtt|ripgrep, find text|rg"
+    "sdtt|sd, replace text|sd"
+    "ftt|your functions|functions"
+)
+
 # helper for ttcli
 show_tt_help_menu() {
+    local sheet name desc topic
     if [[ ! "$DOT_DEBUG" == "1" ]]; then
         clear
     fi
     printf "${HDR_F}Available Cheatsheets:${NC}\n"
-    printf "  ${H2}→${NC} ${EXE_F}ttcli git${NC} (or gtt)\n"
-    printf "  ${H2}→${NC} ${EXE_F}ttcli fd${NC}  (or fdtt)\n"
-    printf "  ${H2}→${NC} ${EXE_F}ttcli rg${NC}  (or rgtt)\n"
+    for sheet in "${TT_SHEETS[@]}"; do
+        IFS='|' read -r name desc topic <<< "$sheet"
+        printf '  %s %s%-10s%s (or %s)\n' "${H2}→${NC}" "$EXE_F" "$topic" "$NC" "$name"
+    done
 }
-# Central Hub for all CLI Cheatsheets
-function ttcli() {
-    # TODO: Figure out a better flow
-    while true; do
-        local topic=$1
 
-        if [ -z "$topic" ]; then
-            show_tt_help_menu
-            read -p "Enter your choice (press ${HDR_F}Enter${NC} for default: tt): " topic
+# Show one cheatsheet, by command or by ttcli name
+_tt_show_sheet() {
+    local sheet name desc topic
+    case "$1" in
+        tt | ttt) "$1"; return ;;
+        ptt | tworktt)
+            # Kept in your own config files, so these may not exist
+            if type -- "$1" &> /dev/null; then
+                "$1"
+                return
+            fi
+            ;;
+    esac
+
+    for sheet in "${TT_SHEETS[@]}"; do
+        IFS='|' read -r name desc topic <<< "$sheet"
+        if [[ "$1" == "$name" || "$1" == "$topic" ]]; then
+            "$name"
+            return
         fi
-
-        case "$topic" in
-            tt)
-                tt
-                ;;
-            git|gtt)
-                gtt
-                ;;
-            fd|fdtt)
-                fdtt
-                ;;
-            rg|rgtt)
-                rgg
-                ;;
-            sd|sdtt)
-                sdtt
-                ;;
-            "" | 0)
-            return 0
-                ;;
-            *)
-                printf "${ERROR_F}Error:${NC} No cheatsheet found for '${H2}$topic${NC}'\n"
-                return 1
-                ;;
-        esac
-        read -p "Press ${HDR_F}Enter${NC} to continue.."
     done
 
+    printf '%s No cheatsheet found for "%s"\n' "${ERR}Error:${NC}" "$1"
+    return 1
+}
+
+# Central hub for all cheatsheets. Run ttcli for a menu, or go straight to one: ttcli git
+function ttcli() {
+    local topic
+
+    if [[ -n "$1" ]]; then
+        _tt_show_sheet "$1"
+        return
+    fi
+
+    while true; do
+        show_tt_help_menu
+        read -r -p "Enter your choice (press ${HDR_F}Enter${NC} to quit): " topic || return 0
+        [[ -z "$topic" || "$topic" == "0" ]] && return 0
+        _tt_show_sheet "$topic"
+        read -r -p "Press ${HDR_F}Enter${NC} to continue.." || return 0
+    done
+}
+
+# The commands shown by tt and ttt, one per line: name|arguments|description
+# A leading * also puts it in the short tt list, so keep those descriptions brief.
+# ttt looks up what each alias runs, so there is no need to repeat that here.
+_tt_commands() {
+    command cat <<'EOF'
+# shell
+* ttt|word|search all commands
+* c||clear
+* cls||clear, then list
+cla||clear, then list everything
+* h||history
+* j||background jobs
+* x||exit
+* v|file|vim
+p|file|print a file with bat
+loadbash||reload your bash config
+so0||matrix effect
+
+# files & folders
+* ll||list with details
+* la||list with hidden files
+l||list
+lsa||list everything with details
+* lt||list by time changed
+labc||list by name
+* lsd||list folders only
+lf||list files only
+* tree||two-level tree
+treed||two-level tree, folders only
+* mkcd|dir|make a folder and enter it
+cpg|file dir|copy, then go there
+mvg|file dir|move, then go there
+* ff|name|find files by name
+* ftext|text|search inside files
+* ex|file|extract any archive
+rmd|dir|delete a folder, no questions
+* folder|dir|open in file manager
+* mx|file|make executable
+
+# getting around
+* ~||home
+* ..||up one
+* ...||up two
+....||up three
+.4||up four
+.5||up five
+* bd||previous folder
+* dot||dotfiles repo
+* cdc||~/.config
+cdcd||~/.config/dotfiles
+wp||~/workplace
+
+# permissions
+000|path|no access for anyone, recursive
+644|path|owner writes, all read, recursive
+666|path|all read and write, recursive
+755|path|owner writes, all run, recursive
+777|path|all can do anything, recursive
+
+# system
+* top||process viewer
+* top10||top 10 by CPU
+* k||pick a process to kill
+* df||free disk space
+* du||browse disk usage
+* folders||size of each folder here
+folderssort||folder sizes, largest first
+mountedinfo||mounted drives and types
+dmesg10||last 10 kernel messages
+uptime||time since boot
+update||update system packages
+* path||$PATH, one per line
+printv||environment, -l for the basics
+now||date and time
+nowtime||time
+nowdate||date
+
+# network
+* myip||public IP address
+* ports||open ports
+* ping|host|ping 5 times
+p4||ping 4.2.2.2, 4 times
+header|url|HTTP headers
+headerc|url|HTTP headers, compressed
+ipt|args|iptables as root
+iptlist||all firewall rules
+iptlistin||incoming firewall rules
+iptlistout||outgoing firewall rules
+iptlistfw||forwarding firewall rules
+firewall||all firewall rules
+dnstop||DNS traffic
+vnstat||network traffic totals
+iftop||bandwidth by connection
+tcpdump||capture packets
+ethtool||network card settings
+iwconfig||wireless settings
+
+# git
+* gs||status
+* ga|file|add
+gu||add changed files
+* gc|'msg'|commit all tracked changes
+* gco|branch|switch branch, or pick one
+* gcob|branch|switch, create if missing
+* gpull||pull this branch, with rebase
+* gpush||push and set upstream
+gf||fetch
+gb||recent branches
+gbr||branches and what they track
+gbd|branch|delete a branch
+grn|old new|rename a branch
+gl||last commit
+gcl||last commit and files changed
+* gll||commit graph
+gss||stash
+gspop||restore the last stash
+gconflicts||files with conflicts
+gclean||delete untracked files
+grr||discard all uncommitted changes
+greset||discard all uncommitted changes
+
+# archives
+mktar|out.tar files|create .tar
+mkgz|out.tgz files|create .tar.gz
+mkbz2|out.tbz2 files|create .tar.bz2
+untar|file|extract .tar
+ungz|file|extract .tar.gz
+unbz2|file|extract .tar.bz2
+
+# web search
+ddg|words|DuckDuckGo
+gg|words|Google
+yt|words|YouTube
+ghs|words|GitHub
+nani|word|dictionary
+slang|word|Urban Dictionary
+
+# dotfiles
+r||re-run the dotfiles sync
+rr||re-run only the bash sync
+rrr||reset repo, pull, sync bash
+dot-update||update uv, node and dotfiles
+ss||default Starship theme
+sss||pick a Starship theme
+ebrc||edit ~/.bashrc
+vp||edit .bash_personal
+vw||edit .bash_twork
+vdot||edit .dotfile_config
+EOF
+}
+
+# Set REPLY to what an alias runs, or to nothing if it is not an alias
+_tt_alias() {
+    if (( BASH_VERSINFO[0] >= 4 )); then
+        REPLY="${BASH_ALIASES[$1]}"
+    else
+        REPLY=$(alias -- "$1" 2>/dev/null)
+        REPLY="${REPLY#*=\'}"
+        REPLY="${REPLY%\'}"
+        local escaped="'\\''"
+        REPLY="${REPLY//"$escaped"/\'}"
+    fi
+}
+
+# Check that a command would really run here. An alias can exist while the
+# program or git alias behind it does not.
+# Arguments:
+#   $1: Command name
+#   $2: Every git command and alias, separated by spaces
+_tt_available() {
+    local name="$1" git_cmds="$2" word sub depth
+
+    for depth in 1 2 3 4 5; do
+        _tt_alias "$name"
+        if [[ -z "$REPLY" ]]; then
+            type -- "$name" &> /dev/null
+            return
+        fi
+
+        read -r word sub _ <<< "$REPLY"
+        while [[ "$word" == "sudo" || "$word" == "command" || "$word" == "builtin" ]]; do
+            read -r word sub _ <<< "${REPLY#*"$word" }"
+        done
+        word="${word%%;*}"
+
+        case "$word" in
+            '[[') return 0 ;;
+            git)  [[ "$git_cmds" == *" $sub "* ]]; return ;;
+            "$name")
+                # Such as ping='ping -c 5'
+                type -P -- "$word" &> /dev/null || [[ "$(type -t -- "$word")" == "function" ]]
+                return
+                ;;
+        esac
+        name="$word"
+    done
+}
+
+# Every git command and alias, separated by spaces
+_tt_git_commands() {
+    local key rest
+    printf ' '
+    git --list-cmds=main 2>/dev/null | tr '\n' ' '
+    while read -r key rest; do
+        [[ "$key" == alias.* ]] && printf '%s ' "${key#alias.}"
+    done < <(git config --get-regexp '^alias\.' 2>/dev/null)
+}
+
+# Print one entry of tt's two columns
+# Arguments: column (0 or 1), command, description
+_tt_cell() {
+    local text="$2 ($3)"
+    if (( $1 )); then
+        printf '%*s' "$_tt_pad" ''
+    fi
+    printf '  %s %s (%s)' "${H2}→${NC}" "${EXE_F}$2${NC}" "$3"
+    if (( $1 )); then
+        printf '\n'
+    else
+        _tt_pad=$(( ${#text} < 33 ? 34 - ${#text} : 1 )) # tt keeps this for the next call
+    fi
 }
 
 # General cheatsheet
 function tt() {
-    if [ -z "$DOTFILES_CONFIG_DIR" ]; then
-        DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
-        printf "${WARN}[ WARN ]${NC} DOTFILES_CONFIG_DIR is not set, defaulting to $DOTFILES_CONFIG_DIR"
-    fi
+    local config_dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}"
+    local git_cmds line name args desc sheet section="" column=0 _tt_pad=0
+    git_cmds=$(_tt_git_commands)
 
     printf "${HDR_F}tt cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}primary functions${NC}      ${H2}→${NC} ${EXE_F}ttt${NC} (show all tt)            ${H2}→${NC} ${EXE_F}j${NC} (jobs -l)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}cls${NC} (clear and ls)           ${H2}→${NC} ${EXE_F}df${NC} (df -H)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}mkcd${NC} (mkdir then cd)         ${H2}→${NC} ${EXE_F}du${NC} (du -ch)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}h${NC} (history)                  ${H2}→${NC} ${EXE_F}dmesg10${NC} (10 recent logs)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}x${NC} (exit)                     ${H2}→${NC} ${EXE_F}top${NC} (htop)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}v${NC} (vim)                      ${H2}→${NC} ${EXE_F}top10${NC} (top 10 ps)\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}ls & cd${NC}                ${H2}→${NC} ${EXE_F}ll${NC} (ls -alh)                 ${H2}→${NC} ${EXE_F}~${NC} (cd ~)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}la${NC} (ls -A)                   ${H2}→${NC} ${EXE_F}..${NC} (cd ..)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}lsd${NC} (ls -a1F | grep /$)      ${H2}→${NC} ${EXE_F}...${NC} (cd ../..)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}lt${NC} (la -lt)                  ${H2}→${NC} ${EXE_F}....${NC} (cd ../../..)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}la${NC} (ls -A)                   ${H2}→${NC} ${EXE_F}.4${NC} (../../../../)\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}utils${NC}                  ${H2}→${NC} ${EXE_F}myip${NC} (get ip)                ${H2}→${NC} ${EXE_F}now${NC}/${EXE_F}nowtime${NC} (time)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}ping${NC} (ping -c 5)             ${H2}→${NC} ${EXE_F}nowdate${NC} (date)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}p4${NC} (ping 4.2.2.2 -c 4)       ${H2}→${NC} ${EXE_F}ipt${NC} (sudo /sbin/iptables)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}ports${NC} (netstat -tulanp)      ${H2}→${NC} ${EXE_F}diskspace${NC} (du)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}folder${NC} (dir and sizes)       ${H2}→${NC} ${EXE_F}path${NC} (readible \$PATH)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}tree${NC} (blazeit)               ${H2}→${NC} ${EXE_F}treed${NC} (tree dir only)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}mx${NC} (chmod a+x)               ${H2}→${NC} ${EXE_F}000${NC} (chmod -R 000)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}666${NC} (chmod -R 666)           ${H2}→${NC} ${EXE_F}644/755/777${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}other tt${NC}               ${H2}→${NC} ${EXE_F}btt${NC} (bash)                   ${H2}→${NC} ${EXE_F}djtt${NC} (django)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}gtt${NC} (git)                    ${H2}→${NC} ${EXE_F}gttt${NC} (git aliases)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}sshtt${NC} (ssh)                  ${H2}→${NC} ${EXE_F}makett${NC} (makefile)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}pytt${NC} (python)                ${H2}→${NC} ${EXE_F}vtt${NC} (vim)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dctt${NC} (docker-compose)        ${H2}→${NC} ${EXE_F}dktt${NC} (docker)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fdtt${NC} (fdfind/fd)             ${H2}→${NC} ${EXE_F}rgtt${NC} (ripgrep)\n"
-    if [[ ! -f "$DOTFILES_CONFIG_DIR/.bash_personal" ]]; then
-        printf "  ${EXE_F}ptt${NC}                  ${H2}→${NC} config ${FILE_F}.bash_personal${NC} ${RED}does not exist${NC} inside ${DIR_F}$(basename $DOTFILES_CONFIG_DIR)${NC}; run ${EXE_F}set-ptt${NC}\n"
-    else
-        printf "  ${EXE_F}ptt${NC}                  ${H2}→${NC} to view ${H}personal${NC} stuff\n"
-    fi
+    while IFS= read -r line; do
+        if [[ "$line" == "# "* ]]; then
+            section="${line#\# }"
+        elif [[ "$line" == "* "* ]]; then
+            IFS='|' read -r name args desc <<< "${line#\* }"
+            _tt_available "$name" "$git_cmds" || continue
 
-    if [[ ! -f "$DOTFILES_CONFIG_DIR/.bash_twork" ]]; then
-        printf "  ${EXE_F}tworktt${NC}              ${H2}→${NC} config ${FILE_F}.bash_twork${NC} ${RED}does not exist${NC} inside ${DIR_F}$(basename $DOTFILES_CONFIG_DIR)${NC}; run ${EXE_F}set-tworktt${NC}\n"
-    else
-        printf "  ${EXE_F}tworktt${NC}              ${H2}→${NC} to view ${H}twork${NC} stuff\n"
-    fi
-    printf "  ${EXE_F}ftt${NC}                  ${H2}→${NC} to view list of ${H}functions${NC}\n"
-    printf "  ${EXE_F}ttcli${NC}                ${H2}→${NC} to view list of ${H}tts${NC}\n"
+            # Print a section's title once it has something to show
+            if [[ -n "$section" ]]; then
+                (( column )) && printf '\n'
+                printf '%s\n%s\n' "$br" "${SUB_F}${section}${NC}"
+                section=""
+                column=0
+            fi
 
-    printf "%s\n" "$br"
-    printf "${SUB_F}reminder${NC}      \n"
-    printf "  ${EXE_F}cd-dot${NC}/${EXE_F}dot${NC}           ${H2}→${NC} to acd to original dotfiles dir\n"
+            _tt_cell "$column" "$name" "$desc"
+            column=$(( 1 - column ))
+        fi
+    done < <(_tt_commands)
+    (( column )) && printf '\n'
+
+    printf '%s\n%s\n' "$br" "${SUB_F}cheatsheets${NC}"
+    column=0
+    for sheet in "${TT_SHEETS[@]}" "ttcli|sheet picker|"; do
+        IFS='|' read -r name desc _ <<< "$sheet"
+        _tt_cell "$column" "$name" "$desc"
+        column=$(( 1 - column ))
+    done
+
+    (( column )) && printf '\n'
+    _tt_own_sheet ptt personal "$config_dir/.bash_personal" set-ptt
+    _tt_own_sheet tworktt twork "$config_dir/.bash_twork" set-tworktt
+    printf '%s\n' "$br"
+    printf 'More: %s lists everything, %s searches it\n' "${EXE_F}ttt${NC}" "${EXE_F}ttt${NC} ${ARGS_F}word${NC}"
+}
+
+# Print the line for a cheatsheet kept in your own config file
+# Arguments: command, label, file that defines it, command that creates the file
+_tt_own_sheet() {
+    local file="${FILE_F}$(basename "$3")${NC}"
+
+    printf '  %s %s ' "${H2}→${NC}" "${EXE_F}$1${NC}"
+    if type -- "$1" &> /dev/null; then
+        printf '(your %s sheet)\n' "$2"
+    elif [[ -f "$3" ]]; then
+        # Don't suggest the set- command here: it would overwrite the file
+        printf '(not set up: add a %s function to %s)\n' "$1" "$file"
+    else
+        printf '(not set up: run %s to create %s)\n' "${EXE_F}$4${NC}" "$file"
+    fi
 }
 
 # Functions cheatsheet
@@ -239,7 +492,7 @@ function djtt() {
     printf "  ${EXE_F}python manage.py test${NC}              ${H2}→${NC} Run tests\n"
     printf "%s\n" "$br"
     printf "${SUB_F}other:${NC}\n"
-    printf "  ${EXE_F}python manage.py showmigration${NC}    ${H2}→${NC} List migrations\n"
+    printf "  ${EXE_F}python manage.py showmigrations${NC}    ${H2}→${NC} List migrations\n"
     printf "  ${EXE_F}python manage.py collectstatic${NC}     ${H2}→${NC} Collect static files\n"
     printf "%s\n" "$br"
 }
@@ -248,57 +501,58 @@ function djtt() {
 function gtt() {
     printf "${HDR_F}git cheatsheet${NC}\n"
     printf "%s\n" "$br"
-    printf "${SUB_F}git:${NC}                   ${H2}→${NC} ${EXE_F}ga${NC} (add)                     ${H2}→${NC} ${EXE_F}gb${NC} (branch)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}gs${NC} (status)                  ${H2}→${NC} ${EXE_F}gbr${NC} (fance branch)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}gc${NC} (cam)                     ${H2}→${NC} ${EXE_F}gbd${NC} (delete branch)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}cl${NC} (log)                     ${H2}→${NC} ${EXE_F}gcl${NC} (cl show last commit)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}crr${NC} (hard reset)             ${H2}→${NC} ${EXE_F}gll${NC} (bigger log)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}gf${NC} (git fetch)               ${H2}→${NC} ${EXE_F}gfetch${NC} (also git fetch)\n"
-    printf "${SUB_F}git alt:${NC}               ${H2}→${NC} ${EXE_F}s${NC} (status -s)                ${H2}→${NC} ${KEY_F}b${NC} (fancy branch)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}st${NC} (status)                  ${H2}→${NC} ${EXE_F}br${NC} (branch)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}co${NC} (checkout)                ${H2}→${NC} ${EXE_F}a${NC} (add)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}cob${NC} (checkout -b)            ${H2}→${NC} ${EXE_F}ap${NC} (add -p)\ \n"
-    printf "                       ${H2}→${NC} ${EXE_F}coB${NC} (checkout -B)            ${H2}→${NC} ${EXE_F}l${NC} (diff)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}c${NC} (commit)                   ${H2}→${NC} ${EXE_F}d${NC} (diff)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}ca${NC} (commit -a)               ${H2}→${NC} ${EXE_F}ds${NC} (diff --stat)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}cm${NC} (commit -m)               ${H2}→${NC} ${EXE_F}dc${NC} (diff --cached)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}cam${NC} (commit -a -m)           \n"
-    printf "                       ${H2}→${NC} ${EXE_F}m${NC} (commit -m)                ${H2}→${NC} ${EXE_F}la${NC} (to ALL git config)\n"
+    local entry column=0 _tt_pad=0
+    printf '%s\n' "${SUB_F}shell shortcuts:${NC}"
+    for entry in "gs|status" "ga|add" "gu|add changed files" "gc|commit -a -m" \
+        "gb|recent branches" "gbr|branches and tracking" "gbd|delete a branch" "gf|fetch" \
+        "gl|last commit" "gcl|last commit and its files" "gll|commit graph" "gss|stash" \
+        "gspop|stash pop" "gconflicts|files in conflict" "grr|hard reset" "gclean|delete untracked files"; do
+        _tt_cell "$column" "${entry%%|*}" "${entry#*|}"
+        column=$(( 1 - column ))
+    done
+    (( column )) && printf '\n'
+    column=0
+    printf '%s\n' "${SUB_F}git aliases, such as git s:${NC}"
+    for entry in "s|status -s" "st|status" "a|add" "ap|add -p" \
+        "co|checkout" "cob|checkout -b" "cobf|checkout -B, resets branch" "b|recent branches" "br|branch -vv" \
+        "c|commit --verbose" "ca|commit -a" "cm|commit -m" "cam|commit -a -m" \
+        "m|commit --amend" "l|log -1" "ll|commit graph" "la|list all aliases" \
+        "d|diff" "ds|diff --stat" "dc|diff --cached" "undo|undo last commit, keep it"; do
+        _tt_cell "$column" "${entry%%|*}" "${entry#*|}"
+        column=$(( 1 - column ))
+    done
+    (( column )) && printf '\n'
     printf "%s\n" "$br"
     printf "${SUB_F}git workflows${NC}\n"
     printf "  ${EXE_F}git revert${NC} ${ARGS_F}commit${NC}                                   ${H2}→${NC} undo commit (creates new commit)\n"
     printf "  ${EXE_F}git reset --soft HEAD~1${NC}                             ${H2}→${NC} undo last commit (keep changes)\n"
-    printf "  ${EXE_F}git reset --hard HEAD~1${NC}                             ${H2}→${NC} undo last commit (discard changes)\n"
+    printf "  ${EXE_F}git reset --hard HEAD~1${NC}                             ${H2}→${NC} undo last commit (discards ALL uncommitted changes)\n"
     printf "  ${EXE_F}git rebase main${NC}                                     ${H2}→${NC} common rebase on feature\n"
     printf "  ${EXE_F}git push --force-with-lease origin${NC} ${ARGS_F}some-feature-branch${NC}   ${H2}(after fixing conflicts from above)${NC}\n"
-    printf "  ${EXE_F}git stash save -m "\"${NC}${ARGS_F}message${NC}${EXE_F}\"${NC}"                         ${H2}→${NC} stash with name/message\n"
-    printf "  ${EXE_F}agit stash apply stash@{${NC}${ARGS_F}index${NC}${EXE_F}}                      ${H2}→${NC} apply stash\n"
+    printf "  ${EXE_F}git stash push -m \"${NC}${ARGS_F}message${NC}${EXE_F}\"${NC}                         ${H2}→${NC} stash with name/message\n"
+    printf "  ${EXE_F}git stash apply stash@{${NC}${ARGS_F}index${NC}${EXE_F}}${NC}                       ${H2}→${NC} apply stash\n"
     printf "%s\n" "$br"
     printf "${SUB_F}git functions:${NC}      \n"
-    printf "  ${EXE_F}gpull${NC}                ${H2}→${NC} Git pull with rebase and autostash\n"
-    printf "  ${EXE_F}gpush${NC}                ${H2}→${NC} Git push with set-upstream\n"
-    printf "  ${EXE_F}gco${NC}                  ${H2}→${NC} Switch to a specified Git branch with confirmation\n"
-    printf "  ${EXE_F}gcob${NC}                 ${H2}→${NC} Same as above but with fallback to create a branch\n"
-    printf "  ${EXE_F}greset${NC}               ${H2}→${NC} Hard reset on current branch\n"
-    printf "  ${EXE_F}gclean${NC}               ${H2}→${NC} Hard reset and removes untracked files\n"
+    printf "  ${EXE_F}gpull${NC}                ${H2}→${NC} Pull the current branch from origin, with rebase\n"
+    printf "  ${EXE_F}gpush${NC}                ${H2}→${NC} Push the current branch and set its upstream\n"
+    printf "  ${EXE_F}gco${NC}                  ${H2}→${NC} Switch to a branch, or pick one from a menu\n"
+    printf "  ${EXE_F}gcob${NC}                 ${H2}→${NC} Switch to a branch, creating it if needed\n"
+    printf "  ${EXE_F}greset${NC}               ${H2}→${NC} Discard all uncommitted changes\n"
+    printf "  ${EXE_F}gclean${NC}               ${H2}→${NC} Delete untracked files (not a reset)\n"
     printf "  ${EXE_F}gclone${NC}               ${H2}→${NC} Clone a repo\n"
-    printf "  ${EXE_F}grn${NC}                  ${H2}→${NC} Rename git branch\n"
+    printf "  ${EXE_F}grn${NC} ${ARGS_F}old new${NC}          ${H2}→${NC} Rename git branch\n"
     printf "%s\n" "$br"
     printf "${SUB_F}ghcli run:${NC}\n"
-    printf "  ${EXE_F}gh run list${NC}          ${H2}→${NC} List runners (all details)\n"
+    printf "  ${EXE_F}gh run list${NC}          ${H2}→${NC} List recent workflow runs\n"
     printf "  ${EXE_F}gh run cancel${NC} ${ARGS_F}id${NC}     ${H2}→${NC} Cancel a workflow run\n"
     printf "  ${EXE_F}gh run list --json databaseId -q '.[].databaseId' | xargs -d '\\\\n' -n1 gh run cancel${NC}\n"
-    printf "                       ${H2}→${NC} Cancels all runners\n"
+    printf "                       ${H2}→${NC} Cancel every run in that list\n"
     printf "  ${EXE_F}gh run delete${NC} ${ARGS_F}id${NC}     ${H2}→${NC} Delete a workflow run\n"
     printf "  ${EXE_F}gh run rerun${NC} ${ARGS_F}id${NC}      ${H2}→${NC} Rerun a workflow run\n"
     printf "  ${EXE_F}gh run view${NC} ${ARGS_F}id${NC}       ${H2}→${NC} View a workflow run\n"
     printf "  ${EXE_F}gh run watch${NC} ${ARGS_F}id${NC}      ${H2}→${NC} Watch a workflow run until it completes\n"
-    printf "${SUB_F}gref${NC}${H2}:${NC} git notes\n"
     printf "%s\n" "$br"
-    # printf "${SUB_F}todo:${NC}\n"
-    # printf "  ${KEY_F}todo${NC}                 ${H2}→${NC} todo\n"
-    # printf "  ${KEY_F}todo${NC}                 ${H2}→${NC} todo\n"
-    # printf "  ${KEY_F}todo${NC}                 ${H2}→${NC} todo\n"
+    printf "See also: ${EXE_F}gref${NC} (how git works), ${EXE_F}gttt${NC} (git aliases)\n"
     printf "%s\n" "$br"
 }
 
@@ -308,23 +562,22 @@ function gref() {
     printf "${HDR_F}git cheatsheet ref${NC}\n"
     printf "${SUB_F}gref:${NC}\n"
     printf "  ${KEY_F}git${NC}${H2}:${NC} think of git as a db, commit is a record\n"
-    printf "    ${H2}:${NC} git is a vcs tool, Github is a cloud-based platform that hosts Github repos\n"
+    printf "    ${H2}:${NC} git is a vcs tool, Github is a cloud-based platform that hosts git repos\n"
     printf "  ${KEY_F}commit${NC}${H2}:${NC} a snapshot of the entire state, not just changes\n"
     printf "    ${H2}:${NC} a pointer to that complete snapshot\n"
-    printf "    ${H2}:${NC} metadata: who created, whem commited, commit message\n"
+    printf "    ${H2}:${NC} metadata: who created it, when it was committed, commit message\n"
     printf "    ${H2}:${NC} a pointer to the parent commit directly before it\n"
     printf "  ${KEY_F}DAG${NC}${H2}:${NC} D (directed) A (acyclic) G (graph)\n"
     printf "    ${H2}:${NC} directed: commits point to their parents (backwards in time)\n"
     printf "    ${H2}:${NC} acyclic: You can't go back to the future; no loops!\n"
     printf "  ${KEY_F}branches${NC}${H2}:${NC} are just sticky notes; Just a pointer, that's it!\n"
-    printf "    ${H2}:${NC} doesn't contains commit, They point to them.\n"
+    printf "    ${H2}:${NC} don't contain commits, they point to them\n"
     printf "    ${H2}:${NC} new commit? The pointer just moves forward\n"
-    printf "    ${H2}:${NC} a pointer to that complete snapshot\n"
     printf "    ${H2}:${NC} 'main' isn't special, it's just another sticky note!\n"
     printf "  ${KEY_F}HEAD${NC}${H2}:${NC} how does git know where you are?\n"
-    printf "    ${H2}:${NC} is also a pointer but instead of pointing to a commit, it points to a branch\n"
+    printf "    ${H2}:${NC} is also a pointer, but usually to a branch instead of a commit\n"
     printf "    ${H2}:${NC} when you are on main >  HEAD -> main -> a1b2c3d\n"
-    printf "      ${H2}:${NC} when you run 'git checkout feature\n"
+    printf "      ${H2}:${NC} when you run 'git checkout feature'\n"
     printf "        ${H2}:${NC} HEAD moves to point at feature branch\n"
     printf "  ${KEY_F}3 stages${NC}${H2}:${NC} working dir -> staging (index) -> repo (.git)\n"
     printf "    ${H2}:${NC} git add: moves changes to the stage (the 'loading dock')\n"
@@ -333,7 +586,7 @@ function gref() {
     printf "  ${KEY_F}remotes${NC}${H2}:${NC} 'origin' is just a nickname for a URL\n"
     printf "    ${H2}:${NC} git push: upload your local sticky notes/blobs to the cloud\n"
     printf "    ${H2}:${NC} git fetch: 'what's new?' (downloads data, doesn't touch your code)\n"
-    printf "    ${H2}:${NC} git pull: fetch + merge (updates your code immediately)\n"
+    printf "    ${H2}:${NC} git pull: fetch + merge, or rebase with pull.rebase on (updates your code immediately)\n"
     printf "%s\n" "$br"
 }
 
@@ -341,10 +594,14 @@ function gref() {
 function gttt() {
     printf "${HDR_F}Git Aliases (Active)${NC}\n"
     printf "%s\n" "$br"
-    alias | grep 'git' | awk -F"[=']+" -v  key_f="${EXE_F}" -v h2="${H2}" -v nc="${NC}" '
+    alias | awk -v key_f="${EXE_F}" -v h2="${H2}" -v nc="${NC}" '
     {
-        sub(/alias /, "", $1);
-        printf "  %s%-20s%s %s%s%s %s\n", key_f, $1, nc, h2, "→", nc, $2
+        sub(/^alias (-- )?/, "")
+        split_at = index($0, "=")
+        name = substr($0, 1, split_at - 1)
+        runs = substr($0, split_at + 1)
+        gsub(/^\047|\047$/, "", runs)
+        if (runs ~ /^git /) printf "  %s%-20s%s %s→%s %s\n", key_f, name, nc, h2, nc, runs
     }'
     printf "%s\n" "$br"
 }
@@ -357,16 +614,17 @@ function sshtt() {
     printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}                                 ${H2}→${NC} Connect to remote server\n"
     printf "  ${EXE_F}scp${NC} ${ARGS_F}file.txt user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F}:~/${NC}                     ${H2}→${NC} Copy local file to remote server\n"
     printf "  ${EXE_F}scp${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost:${ARGS_F}~/file.txt .${NC}                    ${H2}→${NC} Copy file from a remote server to local\n"
-    printf "  ${EXE_F}scp -r${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F}:${NC}${ARGS_F}/home /home${NC}                  ${H2}→${NC} Recursively copy /home from remote host to local serve\n"
-    printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F} \"cat ${NC}${ARGS_F}/tmp/remotefile${NC}${EXE_F}\" | diff – ${NC}${ARGS_F}/tmp/localfile${NC}\n"
+    printf "  ${EXE_F}scp -r${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F}:${NC}${ARGS_F}/home /home${NC}                  ${H2}→${NC} Recursively copy /home from remote host to local server\n"
+    printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F} \"cat ${NC}${ARGS_F}/tmp/remotefile${NC}${EXE_F}\" | diff - ${NC}${ARGS_F}/tmp/localfile${NC}\n"
     printf "                                                      ${H2}→${NC} Compare a file on remote server with local host \n"
     printf "%s\n" "$br"
     printf "${SUB_F}other:${NC}\n"
-    printf "  ${EXE_F}cat ~/.ssh/id_rsa.pub | ssh${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${EXE_F}\"cat – \>\> ~/.ssh/authorized_keys\"${NC}\n"
-    printf "                                                      ${H2}→${NC} Setup passwordless SSH access to another server\n"
-    printf "  ${EXE_F}ssh-copy-id -i ~/.ssh/id_rsa.pub${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}    ${H2}→${NC} Transfer your public key to the remote server \n"
-    printf "  ${EXE_F}ssh -D 9999${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}                         ${H2}→${NC} Tunnel all your browser traffic through your SSH server \n"
-    printf "  ${EXE_F}ssh -X${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remote_server${NC} ${EXE_F}\"${NC}${ARGS_F}some_command${NC}${EXE_F}\"${NC}            ${H2}→${NC} Execute one single command  \n"
+    printf "  ${EXE_F}cat ~/.ssh/id_ed25519.pub | ssh${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${EXE_F}\"cat >> ~/.ssh/authorized_keys\"${NC}\n"
+    printf "                                                      ${H2}→${NC} Same as ssh-copy-id, for when it is not available\n"
+    printf "  ${EXE_F}ssh-copy-id -i ~/.ssh/id_ed25519.pub${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}  ${H2}→${NC} Set up login without a password\n"
+    printf "  ${EXE_F}ssh -D 9999${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}                         ${H2}→${NC} SOCKS proxy on port 9999, for browsing through the server\n"
+    printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${EXE_F}\"${NC}${ARGS_F}some_command${NC}${EXE_F}\"${NC}                  ${H2}→${NC} Run a single command\n"
+    printf "  ${EXE_F}ssh -X${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${ARGS_F}some_app${NC}                     ${H2}→${NC} Run a graphical app from the server\n"
     printf "%s\n" "$br"
 }
 
@@ -379,16 +637,18 @@ function makett() {
     printf "  ${EXE_F}make${NC} ${ARGS_F}target${NC}         ${H2}→${NC} Run specific target\n"
     printf "%s\n" "$br"
     printf "${SUB_F}variables:${NC}\n"
-    printf "  ${ARGS_F}VAR${NC} ${KEY_F}=${NC} ${ARGS_F}value${NC}         ${H2}→${NC} Set variable ${RED}TODO: add entry for ?= and := ${NC}\n"
+    printf "  ${ARGS_F}VAR${NC} ${KEY_F}=${NC} ${ARGS_F}value${NC}         ${H2}→${NC} Set variable, worked out each time it is used\n"
+    printf "  ${ARGS_F}VAR${NC} ${KEY_F}:=${NC} ${ARGS_F}value${NC}        ${H2}→${NC} Set variable, worked out once, right away\n"
+    printf "  ${ARGS_F}VAR${NC} ${KEY_F}?=${NC} ${ARGS_F}value${NC}        ${H2}→${NC} Set variable only if it is not set yet\n"
     printf "  ${ARGS_F}\$(VAR)${NC}              ${H2}→${NC} Use variable\n"
     printf "%s\n" "$br"
     printf "${SUB_F}phony targets:${NC}\n"
     printf "  ${ARGS_F}.PHONY: clean${NC}       ${H2}→${NC} Declare phony target\n"
     printf "%s\n" "$br"
-    printf "${SUB_F}examples:${NC}\n"
+    printf "${SUB_F}example (indent commands with a tab, not spaces):${NC}\n"
     printf "  ${ARGS_F}.PHONY: clean\n"
     printf "  clean:\n"
-    printf "    rm -rf *.pyc __pycache__/${NC}\n"
+    printf "  \trm -rf *.pyc __pycache__/${NC}\n"
     printf "%s\n" "$br"
 }
 
@@ -502,17 +762,17 @@ function fdtt() {
     printf "${SUB_F}basics:${NC}                ${H2}→${NC} ${EXE_F}fd${NC} ${ARGS_F}pattern${NC} (search recursively)\n"
     printf "                       ${H2}→${NC} ${EXE_F}fd -e${NC} ${ARGS_F}ext${NC} (search by extension)\n"
     printf "                       ${H2}→${NC} ${EXE_F}fd -H${NC} (include hidden files)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -I${NC} (ignore .gitignore rules)\n"
+    printf "                       ${H2}→${NC} ${EXE_F}fd -I${NC} (include .gitignore'd files)\n"
     printf "                       ${H2}→${NC} ${EXE_F}fd -g${NC} ${ARGS_F}glob${NC} (use glob instead of regex)\n"
     printf "${SUB_F}filtering:${NC}             ${H2}→${NC} ${EXE_F}fd -t f${NC} (files only)         ${H2}→${NC} ${EXE_F}fd -t d${NC} (dirs only)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -t x${NC} (executables)        ${H2}→${NC} ${EXE_F}fd -t s${NC} (symlinks)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -S ${NC} ${ARGS_F}+10M${NC} (size filter)    ${H2}→${NC} ${EXE_F}fd -o${NC} ${ARGS_F}1h${NC} (changed in last hour)\n"
+    printf "                       ${H2}→${NC} ${EXE_F}fd -t x${NC} (executables)        ${H2}→${NC} ${EXE_F}fd -t l${NC} (symlinks)\n"
+    printf "                       ${H2}→${NC} ${EXE_F}fd -S${NC} ${ARGS_F}+10M${NC} (over 10 MB)      ${H2}→${NC} ${EXE_F}fd --changed-within${NC} ${ARGS_F}1h${NC}\n"
     printf "%s\n" "$br"
     printf "${SUB_F}execution (exec):${NC}\n"
     printf "  ${EXE_F}fd${NC} ${ARGS_F}pat${NC} ${EXE_F}-x${NC} ${ARGS_F}cmd${NC}                                       ${H2}→${NC} execute command for each result\n"
     printf "  ${EXE_F}fd -e jpg -x convert {} {.}.png${NC}                     ${H2}→${NC} batch convert extensions\n"
-    printf "  ${EXE_F}fd -t f -x rm${NC}                                       ${H2}→${NC} delete all matching files\n"
-    printf "  ${EXE_F}fd -p${NC} ${ARGS_F}'/path/pat'${NC}                                   ${H2}→${NC} search in a full absolute path\n"
+    printf "  ${EXE_F}fd -t f${NC} ${ARGS_F}pat${NC} ${EXE_F}-X rm${NC}                                   ${H2}→${NC} delete all matching files (run without -X rm first)\n"
+    printf "  ${EXE_F}fd -p${NC} ${ARGS_F}'/path/pat'${NC}                                   ${H2}→${NC} match against the full path\n"
     printf "%s\n" "$br"
     printf "${SUB_F}ref placeholders:${NC}\n"
     printf "  ${KEY_F}{}${NC}                   ${H2}→${NC} full path (default)\n"
@@ -552,7 +812,7 @@ function sdtt() {
     printf "${HDR_F}sd (sed alternative) cheatsheet${NC}\n"
     printf "%s\n" "$br"
     printf "${SUB_F}basics:${NC}                ${H2}→${NC} ${EXE_F}sd${NC} ${ARGS_F}'find' 'replace' file.txt${NC}\n"
-    printf "                       ${H2}→${NC} ${EXE_F}sd -s${NC} (string literal mode / no regex)\n"
+    printf "                       ${H2}→${NC} ${EXE_F}sd -F${NC} (string literal mode / no regex)\n"
     printf "                       ${H2}→${NC} ${EXE_F}sd -p${NC} (preview changes in stdout)\n"
     printf "                       ${H2}→${NC} ${EXE_F}sd -f${NC} ${ARGS_F}flags${NC} (e.g. -f i for case-insensitive)\n"
     printf "${SUB_F}regex:${NC}                 ${H2}→${NC} ${EXE_F}sd${NC} ${ARGS_F}'(..) (..)' '\$2 \$1'${NC} (capture groups)\n"
@@ -565,90 +825,60 @@ function sdtt() {
     printf "%s\n" "$br"
 }
 
-# General cheatsheet expanded
+# General cheatsheet expanded. Pass a word to search, such as: ttt git
 function ttt() {
-    printf "${HDR_F}ttt: Command Reference${NC}\n"
-    printf "%s\n" "$br"
-    printf "  ${SUB_F}%-20s %-30s %s${NC}\n" "Command" "Description" "Usage Example"
-    printf "%s\n" "$br"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "c" "Clear the terminal" "${EXE_F}c${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "cls" "Clear and list files" "${EXE_F}cls${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "clss" "Clear and lsa" "${EXE_F}clss${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "h" "Show command history" "${EXE_F}h${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "x" "Exit the shell" "${EXE_F}x${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "v" "Open vim editor" ${EXE_F}"v${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "j" "List background jobs" "${EXE_F}j${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "df" "Show disk free space" "df -H"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "du" "Show disk usage" "du -ch"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "top" "Interactive process viewer" "top"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "top10" "Show top 10 CPU processes" "top10"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "dmesg10" "Last 10 kernel messages" "dmesg10"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "uptime" "Show system uptime" "uptime -p"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "mkcd" "Make and cd into directory" "mkcd mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "rmd" "Remove directory recursively" "rmd mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "mx" "Make file executable" "mx script.sh"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "000" "chmod 000 recursively" "000 mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "644" "chmod 644 recursively" "644 mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "666" "chmod 666 recursively" "666 mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "755" "chmod 755 recursively" "755 mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "777" "chmod 777 recursively" "777 mydir"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ll" "List all files (long, human)" "ll"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "la" "List all files (almost all)" "la"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "l" "List files" "l"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "lsa" "List all files (long)" "lsa"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "lsd" "List directories only" "lsd"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "lt" "List files sorted by time" "lt"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "l." "List dotfiles" "l."
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "home" "Go to home directory" "home"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "~" "Go to home directory" "~"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" ".." "Go up one directory" ".."
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "..." "Go up two directories" "..."
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "...." "Go up three directories" "...."
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" ".4" "Go up four directories" ".4"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" ".5" "Go up five directories" ".5"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ga" "Git add" "ga file"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gb" "Git branch" "gb"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gbr" "Git fancy branch" "gbr"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gc" "Git commit all message" "gc 'msg'"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gcl" "Git show last commit" "gcl"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gl" "Git log" "gl"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gll" "Git big log" "gll"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "grr" "Git hard reset" "grr"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "gs" "Git status" "gs"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "myip" "Show public IP" "myip"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ping" "Ping 5 times" "ping 8.8.8.8"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "p4" "Ping 4.2.2.2 4 times" "p4"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ports" "Show open ports" "ports"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ipt" "Iptables (sudo)" "ipt"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "iptlist" "List iptables rules" "iptlist"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "iptlistin" "List INPUT rules" "iptlistin"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "iptlistout" "List OUTPUT rules" "iptlistout"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "iptlistfw" "List FORWARD rules" "iptlistfw"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "firewall" "Show firewall rules" "firewall"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "header" "Show HTTP headers" "${EXE_F}header${NC} ${ARGS_F}example.com${NC}"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "headerc" "Show HTTP headers (compressed)" "headerc example.com"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "dnstop" "DNS traffic monitor" "dnstop"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "vnstat" "Network traffic monitor" "vnstat"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "iftop" "Network bandwidth monitor" "iftop"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "tcpdump" "Packet analyzer" "tcpdump"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ethtool" "Ethernet tool" "ethtool"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "iwconfig" "Wireless config" "iwconfig"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "now/nowtime" "Show current time" "nowtime"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "nowdate" "Show current date" "nowdate"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "diskspace" "Show disk usage" "diskspace"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "folder" "Show current folder" "folder"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "path" "Show PATH variable" "path"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "now" "Reload .bashrc" "now"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ebcr" "Edit .bashrc file" "ebcr"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "tree" "Directory tree" "tree"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "treed" "Directory tree (dirs only)" "treed"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "mountedinfo" "Show mounted filesystems" "mountedinfo"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "mktar" "Create tar archive" "mktar files"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "mkbz2" "Create bz2 archive" "mkbz2 files"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "mkgz" "Create gz archive" "mkgz files"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "untar" "Extract tar archive" "untar file.tar"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "unbz2" "Extract bz2 archive" "unbz2 file.tar.bz2"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "ungz" "Extract gz archive" "ungz file.tar.gz"
-    printf "  ${EXE_F}%-20s${NC} %-30s %s\n" "so0" "Matrix effect" "so0"
-    printf "%s\n" "$br"
+    local filter="$*" width="${COLUMNS:-80}"
+    local git_cmds line name args desc runs usage room section="" title="" found=0
+    local missing=()
+    git_cmds=$(_tt_git_commands)
+    filter=$(tr '[:upper:]' '[:lower:]' <<< "$filter")
+
+    printf '%s\n' "${HDR_F}ttt: Command Reference${NC}${filter:+ for \"$filter\"}"
+    while IFS= read -r line; do
+        if [[ "$line" == "# "* ]]; then
+            section="${line#\# }"
+            title="$section"
+            continue
+        fi
+        [[ -z "$line" ]] && continue
+        IFS='|' read -r name args desc <<< "${line#\* }"
+
+        _tt_alias "$name"
+        runs="$REPLY"
+        [[ "$runs" == "[["* ]] && runs="" # picks a command per OS, too long to help
+
+        if [[ -n "$filter" ]]; then
+            [[ "$(tr '[:upper:]' '[:lower:]' <<< "$section $name $desc $runs")" == *"$filter"* ]] || continue
+        fi
+        found=1
+
+        if ! _tt_available "$name" "$git_cmds"; then
+            missing+=("$name")
+            continue
+        fi
+
+        if [[ -n "$title" ]]; then
+            printf '%s\n%s\n' "$br" "${SUB_F}${title}${NC}"
+            title=""
+        fi
+
+        usage="$name${args:+ $args}"
+        room=$(( width - 60 ))
+        if (( room < 8 )); then
+            runs=""
+        elif (( ${#runs} > room )); then
+            runs="${runs:0:room-1}…"
+        fi
+        printf '  %s%*s %-34s %s\n' "${EXE_F}${name}${NC}${args:+ ${ARGS_F}${args}${NC}}" \
+            "$(( ${#usage} < 21 ? 21 - ${#usage} : 0 ))" '' "$desc" "${ARGS_F}${runs}${NC}"
+    done < <(_tt_commands)
+
+    if (( ! found )); then
+        printf 'Nothing matches. Run %s to see everything.\n' "${EXE_F}ttt${NC}"
+        return 1
+    fi
+    printf '%s\n' "$br"
+    if (( ${#missing[@]} )); then
+        printf '%s %s\n' "${DIM_F}Not set up on this computer:${NC}" "${missing[*]}"
+    fi
 }

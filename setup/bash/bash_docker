@@ -8,7 +8,7 @@
 # ------------------------------------------
 alias dk="docker"
 alias dkps="docker ps --format '{{.ID}} - {{.Names}} - {{.Image}} - {{.Status}}'"
-alias dkc="docker container ls -a '{{.ID}} - {{.Names}} - {{.Image}} - {{.Status}}'"
+alias dkc="docker container ls -a --format '{{.ID}} - {{.Names}} - {{.Image}} - {{.Status}}'"
 alias dki="docker images"
 alias dkdf="docker system df"
 alias dkl="docker logs"

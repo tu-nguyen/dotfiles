@@ -1,0 +1,83 @@
+/* Tree Style Tab sidebar theme.
+ * Load it in the add-on's options: Advanced > User Style Sheet > Load from File. */
+
+/* ------ THEME VARIABLES ------ */
+:root {
+    --theme-bg: #0a0a0a;
+    --pastel-pink: #f9c8d9;
+    --pastel-blue: #b0e2ff;
+    --text-main: #e0e0e0;
+
+    /* Tree Style Tab's own variables */
+    --tabbar-bg: var(--theme-bg) !important;
+    --tab-text-regular: var(--text-main) !important;
+}
+
+/* ------ SIDEBAR ------ */
+#background,
+#tabbar {
+    background: var(--theme-bg) !important;
+    border: none !important;
+}
+
+/* ------ TABS ------ */
+
+/* Each tab is a tab-item holding a tab-item-substance, and both have the .tab
+ * class. Colors go on the .background layer, which covers the tab itself. */
+tab-item-substance {
+    border: none !important;
+}
+
+tab-item-substance .background:not(.base) {
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Active tab: pastel pink highlight */
+tab-item-substance.active .background:not(.base) {
+    background: rgba(249, 200, 217, 0.1) !important;
+    box-shadow: inset 4px 0 0 var(--pastel-pink) !important;
+    outline: none !important;
+}
+
+/* The built-in style draws a second fill here to make a gradient border */
+tab-item-substance.active .background:not(.base)::before {
+    display: none !important;
+}
+
+tab-item-substance.active .label {
+    color: var(--pastel-pink) !important;
+    font-weight: 600;
+}
+
+/* Unread tabs: pastel blue accent */
+tab-item-substance.unread:not(.active) .label {
+    color: var(--pastel-blue) !important;
+    font-style: italic;
+}
+
+/* Unloaded tabs: slightly dimmed, but still easy to read */
+tab-item.discarded {
+    opacity: 0.85;
+}
+
+/* Hover: subtle blue highlight */
+tab-item-substance:not(.active):hover .background:not(.base) {
+    background: rgba(176, 226, 255, 0.05) !important;
+    box-shadow: inset 2px 0 0 var(--pastel-blue) !important;
+    opacity: 1 !important;
+}
+
+/* ------ SOUND INDICATORS ------ */
+.tab.sound-playing .favicon::after,
+.tab.muted .favicon::after {
+    content: '🔊';
+    z-index: var(--favicon-base-z-index);
+    position: absolute;
+    font-size: 0.5em;
+    bottom: -0.35em;
+    right: -0.7em;
+}
+
+.tab.muted .favicon::after {
+    content: '🔇';
+}

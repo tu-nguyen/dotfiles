@@ -1,28 +1,22 @@
 {
     // --- Editor Settings ---
     "editor.fontSize": 14, // Adjust to your preference
-    // "editor.lineHeight": 20, // Adjust for better readability
-    "editor.fontFamily": "'FiraCode NF', 'Fira Code', Consolas, 'Courier New', monospace", // Recommended: Fira Code with ligatures
-    "editor.fontLigatures": true, // Enable font ligatures for better code aesthetics (if using Fira Code, etc.)
+    "editor.fontFamily": "'FiraCode NF', 'Fira Code', Consolas, 'Courier New', monospace", // Fira Code has ligatures
+    "editor.fontLigatures": true,
     "editor.renderLineHighlight": "gutter", // Highlight only the line number in the gutter
-    "editor.tabSize": 4, // **Python standard is 4 spaces**
+    "editor.tabSize": 4, // Python standard
     "editor.insertSpaces": true, // Use spaces instead of tabs
     "editor.detectIndentation": true, // Automatically detect indentation from file
     "editor.renderWhitespace": "all", // Show all whitespace characters (spaces, tabs, newlines)
-    // "editor.rulers": [79, 120], // **PEP 8 (79 chars) and common soft wrap (120 chars)**
-    "editor.rulers": [88, 120], // **Black's default (88 chars) and common soft wrap (120 chars)**
+    "editor.rulers": [88, 120], // Black's default, and the limit set in black-formatter.args
     "editor.wordWrap": "off", // Usually off for code, prefer horizontal scrolling or formatters
-    "editor.formatOnSave": true, // Auto-format code on save (requires formatters like Black)
-    "editor.defaultFormatter": "ms-python.black-formatter", // **Set Black as the default formatter for Python**
+    "editor.formatOnSave": true, // Uses the formatter set for each language
     "editor.codeActionsOnSave": {
-        "source.organizeImports": "explicit", // Auto-organize imports (e.g., isort via Ruff or Pylance)
-        "source.fixAll.eslint": "explicit", // For JavaScript/frontend parts
-        "source.fixAll.ruff": "explicit", // **For Python linting fixes**
-        "source.fixAll": "explicit" // General fix-all
+        "source.organizeImports": "explicit", // On manual save only
+        "source.fixAll": "explicit" // All linters that support it, such as Ruff and ESLint
     },
     "editor.minimap.enabled": true, // Show minimap (code overview)
     "editor.stickyScroll.enabled": true, // Keeps relevant scope (function/class headers) visible at the top
-    // "editor.scrollBeyondLastLine": false, // Don't scroll past the last line
     "editor.linkedEditing": true, // Enable linked editing (rename HTML tags, etc.)
     "editor.bracketPairColorization.enabled": true, // Colorize matching brackets for better readability
     "editor.guides.bracketPairs": "active", // Show guides for active bracket pairs
@@ -30,28 +24,14 @@
     "editor.cursorBlinking": "smooth", // Smooth cursor blinking
     "editor.multiCursorModifier": "ctrlCmd", // Use Ctrl/Cmd for multiple cursors
     "editor.suggestSelection": "first",
-    "vsintelligence.tt.enabled": true,
 
     // --- Files & Folders ---
     "files.eol": "\n", // Use LF (Unix/Linux) as the default end of line character
-    // "files.autoSave": "afterDelay", // Auto save after a delay
-    // "files.autoSaveDelay": 1000, // 1 second delay
     "files.trimTrailingWhitespace": true, // Remove trailing whitespace on save
     "files.insertFinalNewline": true, // Ensure a final newline at the end of files on save
     "files.associations": {
-        "*.html": "html",
-        "*.js": "javascript",
-        "*.json": "json",
-        "*.css": "css",
-        "*.scss": "scss",
-        "*.py": "python",
-        "*.pyi": "python",
-        "*.toml": "toml",
-        "*.ini": "ini",
         "*.env": "env",
-        "*.yaml": "yaml",
-        "*.yml": "yaml",
-        "**/templates/**/*.html": "django-html", // **Django HTML templates**
+        "**/templates/**/*.html": "django-html", // Django templates
         "**/templates/**/*.txt": "django-txt",
         "**/templates/**/*.xml": "django-xml",
         "**/static/**/*.html": "html",
@@ -59,18 +39,17 @@
     },
 
     // --- Workbench & UI ---
-    "workbench.colorTheme": "Default Dark Modern",
-    "workbench.iconTheme": "material-icon-theme", // Recommended: VSCode Icons (install extension)
+    "workbench.colorTheme": "Dark+",
+    "workbench.iconTheme": "material-icon-theme", // Needs PKief.material-icon-theme
     "workbench.statusBar.visible": true,
     "workbench.editor.limit.enabled": true, // Limit the number of open editors
     "workbench.editor.limit.value": 9, // Max 9 open editors
-    "workbench.editor.untitled.labelFormat": "content", // Simple label for untitled files
+    "workbench.editor.untitled.labelFormat": "content", // Name untitled files after their first line
     "workbench.tree.indent": 12, // Indent in file explorer tree
     "workbench.enableExperiments": false, // Disable experimental features
-    "workbench.settings.editor": "json", // Always open settings in JSON editor (or "ui" for UI editor)
+    "workbench.settings.editor": "json", // Open settings as JSON
     "workbench.startupEditor": "none", // Open VS Code to an empty window
     "workbench.list.smoothScrolling": true,
-    // "workbench.view.releaseNotes": false, // Don't show release notes on update
 
     // --- Terminal Settings ---
     "terminal.integrated.fontSize": 14, // Terminal font size
@@ -81,14 +60,14 @@
     "terminal.integrated.altClickMovesCursor": true,
     "terminal.integrated.rightClickBehavior": "paste",
     "terminal.integrated.shellIntegration.enabled": true, // Enable shell integration for better terminal features
-    "terminal.integrated.enableMultiLinePasteWarning": "auto", // Disable warning for multi-line paste
+    "terminal.integrated.enableMultiLinePasteWarning": "auto", // Warn only when the shell would run pasted lines
     "terminal.integrated.gpuAcceleration": "on",
     "terminal.integrated.customGlyphs": true,
     "terminal.integrated.unicodeVersion": "11",
     "terminal.integrated.drawBoldTextInBrightColors": true,
     "terminal.integrated.minimumContrastRatio": 1,
-    "terminal.integrated.defaultProfile.linux": "bash", // Or "zsh", "fish", etc.
-    "terminal.integrated.defaultProfile.windows": "Git Bash", // Or "Git Bash", "CMD", "WSL"
+    "terminal.integrated.defaultProfile.linux": "bash",
+    "terminal.integrated.defaultProfile.windows": "Git Bash",
     "terminal.integrated.profiles.windows": { // Define profiles for Windows
         "PowerShell": {
             "source": "PowerShell",
@@ -113,7 +92,6 @@
     },
 
     // --- Search & Exclusions ---
-    // This stops VS Code from wasting CPU indexing your node_modules or huge log files
     "search.exclude": {
         "**/node_modules": true,
         "**/bower_components": true,
@@ -121,28 +99,22 @@
         "**/dist": true
     },
 
-    "python.terminal.activateEnvironment": true, // **Automatically activate Python environment in new terminals**
-
     // --- Source Control ---
     "git.autofetch": true, // Automatically fetch from remotes
     "git.confirmSync": false, // Don't ask to confirm sync
-    "git.enableCommitSigning": false, // Enable GPG commit signing (requires setup)
+    "git.enableCommitSigning": false, // Turn on once GPG signing is set up
     "git.decorations.enabled": true, // Show Git decorations in file explorer
-    "git.openRepositoryInParentFolders": "never", // Prevents VS Code from opening Git repos in parent folders automatically
+    "git.openRepositoryInParentFolders": "never", // Ignore Git repos in parent folders
 
-    // Python (Microsoft Python extension)
-    "python.languageServer": "Pylance", // Recommended and default for Python
-    // "python.defaultInterpreterPath": "~/.venv/todo/uv?/python", // **UPDATE THIS! Example path for a global .venv**
-
-    "python.formatting.provider": "black",
-    "python.formatting.blackArgs": [
-        "--line-length",
-        "88" // **Ensure Black's line length matches the ruler if you want perfect alignment**
-    ],
-    "pylint.args": [
-        "\"load-plugins=pylint_django\""
-    ],
-
+    // --- Python ---
+    "[python]": {
+        "editor.defaultFormatter": "ms-python.black-formatter",
+        "editor.defaultColorDecorators": "never",
+        "diffEditor.ignoreTrimWhitespace": false
+    },
+    "black-formatter.args": ["--line-length", "120"],
+    "python.languageServer": "Pylance",
+    "python.terminal.activateEnvironment": true, // Activate the environment in new terminals
     "python.analysis.typeCheckingMode": "basic", // Or "strict" for more rigorous type checking with Pylance
     "python.analysis.autoImportCompletions": true,
     "python.analysis.diagnosticMode": "workspace", // Analyze entire workspace for issues
@@ -150,35 +122,10 @@
     "python.analysis.inlayHints.variableTypes": true, // Show inferred variable types
     "python.analysis.indexing": true, // Enable full workspace indexing for faster symbol search
 
-    // Docker
-    "docker.commands.enableDebugging": true,
-
-    // Markdown Preview Enhanced
+    // --- Markdown Preview Enhanced ---
     "markdown-preview-enhanced.autoPreview": false,
 
-    // Remote-Containers / WSL / SSH (Crucial for consistent envs)
-    "remote.containers.defaultExtensions": [
-        "ms-python.python",
-        "ms-python.black-formatter", // Black
-        "ms-python.ruff",            // Ruff
-        "batisteo.vscode-django",    // Django extension
-        "esbenp.prettier-vscode",    // Prettier for JS/CSS
-        "dbaeumer.vscode-eslint"     // ESLint for JS
-    ],
-    "remote.SSH.defaultExtensions": [
-        "ms-python.python",
-        "ms-python.black-formatter",
-        "ms-python.ruff",
-        "batisteo.vscode-django"
-    ],
-    "remote.WSL.defaultExtensions": [
-        "ms-python.python",
-        "ms-python.black-formatter",
-        "ms-python.ruff",
-        "batisteo.vscode-django"
-    ],
-
-    // Breadcrumbs (navigation aid)
+    // --- Breadcrumbs ---
     "breadcrumbs.enabled": true,
     "breadcrumbs.filePath": "on",
     "breadcrumbs.symbolPath": "on",
@@ -189,14 +136,23 @@
     "extensions.ignoreRecommendations": false, // Show extension recommendations
     "telemetry.telemetryLevel": "off", // Opt-out of sending telemetry data
 
-
-    // TODO
+    // --- Network & Security ---
     "security.allowedUNCHosts": [
-        "dumpster",
+        "dumpster"
     ],
     "security.workspace.trust.untrustedFiles": "open",
     "http.proxyAuthorization": null,
     "http.proxySupport": "fallback",
+    "remote.autoForwardPortsSource": "hybrid",
+    "extensions.supportNodeGlobalNavigator": true,
+
+    // --- Other Languages ---
+    "[json]": {
+        "editor.quickSuggestions": {
+            "strings": true
+        },
+        "editor.suggest.insertMode": "replace"
+    },
     "[typescriptreact]": {
         "editor.defaultFormatter": "vscode.typescript-language-features"
     },
@@ -204,19 +160,8 @@
         "editor.defaultFormatter": "esbenp.prettier-vscode"
     },
     "jupyter.askForKernelRestart": false,
-
-
     "emmet.includeLanguages": {
         "django-html": "html"
     },
-    "makefile.configureOnOpen": true,
-    "chat.instructionsFilesLocations": {
-        ".github/instructions": true,
-        "C:\\Users\\valcr\\AppData\\Local\\Temp\\postman-http-request-post-response.instructions.md": true,
-        "C:\\Users\\valcr\\AppData\\Local\\Temp\\postman-http-request-pre-request.instructions.md": true,
-        "C:\\Users\\valcr\\AppData\\Local\\Temp\\postman-collections-post-response.instructions.md": true,
-        "C:\\Users\\valcr\\AppData\\Local\\Temp\\postman-collections-pre-request.instructions.md": true,
-        "C:\\Users\\valcr\\AppData\\Local\\Temp\\postman-folder-post-response.instructions.md": true,
-        "C:\\Users\\valcr\\AppData\\Local\\Temp\\postman-folder-pre-request.instructions.md": true
-    }
+    "makefile.configureOnOpen": true
 }

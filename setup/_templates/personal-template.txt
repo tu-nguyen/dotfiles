@@ -8,7 +8,7 @@
 # ------------------------------------------
 function ptt() {
     printf "${HDR_F}personal cheatsheet${NC}\n"
-    printf "%s\n" H"$br"
+    printf "%s\n" "$br"
     printf "${SUB_F}cd${NC}\n"
     printf "  ${KEY_F}cd0${NC} or ${KEY_F}cd-example1${NC}\n"
     printf "  ${KEY_F}cd1${NC} or ${KEY_F}cd-example2${NC}\n"

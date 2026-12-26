@@ -3,9 +3,9 @@
 # FIREFOX SCRIPT
 # ===================================================================== #
 # This script automates the setup of userChrome.css for Firefox.
-# It attempts to find your default Firefox profile, creates the 'chrome'
-# directory if it doesn't exist, and then copies an existing userChrome.css
-# file from a specified source path.
+# It finds the profile Firefox uses, copies userChrome.css into its 'chrome'
+# directory, and enables it through user.js. Replaced files are backed up.
+# treestyletab.css has to be loaded by hand in the add-on's options.
 
 # --- Start Load Configuration ---
 if [ -z "$DOTFILES_CONFIG_DIR" ]; then
@@ -31,6 +31,7 @@ DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
 # Arguments:
 #   $1: Full path to the Firefox profile directory
 #   $2: The ID of the add-on to check (e.g., "treestyletab@piro.mo")
+# Returns 0 if enabled, 1 if missing or disabled, 2 if it could not be checked
 check_addon_installed() {
     local profile_dir="$1"
     local addon_id="$2"
@@ -40,13 +41,13 @@ check_addon_installed() {
 
     if [ ! -f "$extensions_json" ]; then
         t WARNING "extensions.json not found at '$extensions_json'. Cannot check add-on status." >&2
-        return 1
+        return 2
     fi
 
     # Check if jq is installed
     if ! command -v jq &> /dev/null; then
         t Error "'jq' command not found. Please install jq to check add-on status (e.g., sudo apt install jq)." >&2
-        return 1
+        return 2
     fi
 
     # Use jq to check for the add-on.
@@ -97,132 +98,158 @@ find_firefox_path() {
         profile_base_path="$HOME/Library/Application Support/Firefox"
     fi
 
-    echo $profile_base_path
+    echo "$profile_base_path"
 }
 
-# Function to check a given base path for a Firefox profile
-check_base_path() {
-    local profiles_ini="$FF_PATH/profiles.ini"
-    local MIN_FILES_REQUIRED=4
-    if [ -f "$profiles_ini" ]; then
-        local default_profile_dir=$(grep -A 5 "\[Profile" "$profiles_ini" | grep "Default=1" -B 3 | grep "Path=" | cut -d '=' -f 2)
-        if [ -n "$default_profile_dir" ]; then
-            local full_profile_path="$FF_PATH/$default_profile_dir"
-            if [ -d "$full_profile_path" ]; then
-                # Check file count
-                local file_count=$(find "$full_profile_path" -maxdepth 1 -type f | grep -c .)
-                if (( file_count >= MIN_FILES_REQUIRED )); then
-                    echo "$full_profile_path"
-                    return 0 # Found and returned
-                fi
-            fi
+# Resolve a path from profiles.ini, which may be relative or absolute
+resolve_profile_path() {
+    local path="$1"
+
+    case "$path" in
+        /*)             echo "$path" ;;
+        [A-Za-z]:[\\/]*) wslpath -u "$path" ;;
+        *)              echo "$FF_PATH/$path" ;;
+    esac
+}
+
+# Print the most recently used profile from a list of directories on stdin.
+# prefs.js only exists in profiles Firefox has actually run with.
+newest_profile() {
+    local dir newest=""
+
+    while IFS= read -r dir; do
+        [[ -f "$dir/prefs.js" ]] || continue
+        if [[ -z "$newest" || "$dir/prefs.js" -nt "$newest/prefs.js" ]]; then
+            newest="$dir"
         fi
-    fi
-
-    # Fallback: Check both base path and Profiles/ subdirectory
-    local search_paths=("$FF_PATH" "$FF_PATH/Profiles")
-    local latest_profile=""
-    local latest_mtime=0
-
-    for base in "${search_paths[@]}"; do
-        [[ ! -d "$base" ]] && continue
-
-        # Look for directories that contain common Firefox files like 'places.sqlite'
-        for profile_dir in "$base"/*; do
-            [[ ! -d "$profile_dir" ]] && continue
-
-            # Skip directories that are definitely not profiles (like 'Pending Pings')
-            [[ "$profile_dir" == *"Pending Pings"* ]] && continue
-
-            # Get modification time
-            local mtime=""
-            if stat -c %Y "$profile_dir" >/dev/null 2>&1; then
-                mtime=$(stat -c %Y "$profile_dir")
-            elif stat -f %m "$profile_dir" >/dev/null 2>&1; then
-                mtime=$(stat -f %m "$profile_dir")
-            fi
-
-            if [ -n "$mtime" ] && (( mtime > latest_mtime )); then
-                # Check if it's actually a profile (must contain files)
-                local f_count=$(find "$profile_dir" -maxdepth 1 -type f | grep -c .)
-                if (( f_count >= MIN_FILES_REQUIRED )); then
-                    latest_mtime="$mtime"
-                    latest_profile="$profile_dir"
-                fi
-            fi
-        done
     done
 
-    if [ -n "$latest_profile" ]; then
-        echo "$latest_profile"
-        return 0
+    [[ -n "$newest" ]] && echo "$newest"
+}
+
+# Function to find the profile Firefox uses, inside FF_PATH
+find_firefox_profile() {
+    local profiles_ini="$FF_PATH/profiles.ini"
+    local path
+
+    if [[ -f "$profiles_ini" ]]; then
+        # [Install...] names the profile each Firefox install really opens
+        tr -d '\r' < "$profiles_ini" |
+            awk '/^\[/ { install = /^\[Install/ } install && sub(/^Default=/, "")' |
+            while IFS= read -r path; do resolve_profile_path "$path"; done |
+            newest_profile && return 0
+
+        # Older layout: the [Profile...] section marked Default=1
+        tr -d '\r' < "$profiles_ini" |
+            awk 'function emit() { if (path != "" && def) print path }
+                 /^\[/ { emit(); path = ""; def = 0; profile = /^\[Profile/ }
+                 profile && /^Path=/ { path = substr($0, 6) }
+                 profile && /^Default=1$/ { def = 1 }
+                 END { emit() }' |
+            while IFS= read -r path; do resolve_profile_path "$path"; done |
+            newest_profile && return 0
     fi
 
-    # If no matching profile was found after checking all directories
-    t DEBUG "No matching default-release or .default profile found in '$current_base_path'." >&2
+    # Fallback: the most recently used profile on disk
+    printf '%s\n' "$FF_PATH"/* "$FF_PATH"/Profiles/* | newest_profile && return 0
+
+    t ERROR "No Firefox profile found in '$FF_PATH'. Open Firefox once, then try again." >&2
     return 1
+}
+
+# Copy a file into the dotfiles backups directory
+backup_file() {
+    local file="$1"
+    local backup_dir="$DOTFILES_CONFIG_DIR/backups"
+    local backup
+    backup="$backup_dir/$(basename "$file").$(date +%Y%m%d-%H%M%S)"
+
+    if ! mkdir -p "$backup_dir" || ! command cp "$file" "$backup"; then
+        t ERROR "Could not back up '$file', leaving it unchanged." >&2
+        return 1
+    fi
+    t "Backed up existing $(basename "$file") to $backup"
 }
 
 # Function to set up userChrome.css by copying from a source
 setup_userchrome_css() {
     local source_css_path="$DOTFILES_REPO_DIR/setup/firefox/userChrome.css"
-
-    if [ -z "$FF_PROFILE" ]; then
-        t ERROR "Cannot set up userChrome.css: Firefox profile path not provided." >2
-        return 1
-    fi
-
-    if [ ! -f "$source_css_path" ]; then
-        t Error "Source userChrome.css file not found at: $source_css_path" >&2
-        t "Please ensure the file exists before running the script." >&2
-        return 1
-    fi
-
     local chrome_dir="$FF_PROFILE/chrome"
     local dest_css_path="$chrome_dir/userChrome.css"
 
-    # Ensure the 'chrome' directory exists
-    mkdir -p "$chrome_dir"
-    if [ $? -ne 0 ]; then
-        t Error "Could not create 'chrome' directory at: $chrome_dir" >&2
+    if [[ ! -f "$source_css_path" ]]; then
+        t ERROR "Source userChrome.css file not found at: $source_css_path" >&2
         return 1
     fi
-    t "Ensured 'chrome' directory exists at: $chrome_dir"
 
-    # Copy the userChrome.css file
-    cpp -q "$source_css_path" "$dest_css_path"
-    if [ $? -eq 0 ]; then
-        t OK "Successfully copied userChrome.css from to '$(basename $dest_css_path)'"
-        t "${BOLD}Please follow the steps below.${NC}"
-        echo "${HDR_F}For userChrome.css to work, you need to enable it in Firefox${NC}:"
-        echo "${SEL_F}1${NC}. Open Firefox."
-        echo "${SEL_F}2${NC}. Type '${SUB_F}about:config${NC}' in the address bar and press ${HDR_F}Enter${NC}."
-        echo "${SEL_F}3${NC}. Accept the risk warning."
-        echo "${SEL_F}4${NC}. Search for '${SUB_F}toolkit.legacyUserProfileCustomizations.stylesheets${NC}'."
-        echo "${SEL_F}5${NC}. Toggle its value to '${SUB_F}true${NC}'."
-        echo "${SEL_F}6${NC}. Restart Firefox completely."
-    else
-        t ERROR "Error copying userChrome.css from '$source_css_path' to '$dest_css_path'" >&2
+    if cmp -s "$source_css_path" "$dest_css_path"; then
+        t OK "userChrome.css is already up to date"
+        return 0
+    fi
+
+    if ! mkdir -p "$chrome_dir"; then
+        t ERROR "Could not create 'chrome' directory at: $chrome_dir" >&2
         return 1
     fi
+
+    if [[ -f "$dest_css_path" ]]; then
+        backup_file "$dest_css_path" || return 1
+    fi
+
+    if ! command cp "$source_css_path" "$dest_css_path"; then
+        t ERROR "Error copying userChrome.css to '$dest_css_path'" >&2
+        return 1
+    fi
+    t OK "Copied userChrome.css to '$dest_css_path'"
+}
+
+# Function to make Firefox load userChrome.css, through the profile's user.js
+enable_userchrome_css() {
+    local user_js="$FF_PROFILE/user.js"
+    local pref='user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);'
+
+    if [[ -f "$user_js" ]]; then
+        # The last line for a pref wins, so only an existing last match counts
+        if [[ "$(tr -d '\r' < "$user_js" | grep -F 'toolkit.legacyUserProfileCustomizations.stylesheets' | tail -n 1)" == "$pref" ]]; then
+            t OK "user.js already enables userChrome.css"
+            return 0
+        fi
+        backup_file "$user_js" || return 1
+    fi
+
+    # The leading newline protects a last line that has no line ending
+    if ! printf '\n%s\n' "$pref" >> "$user_js"; then
+        t ERROR "Could not write to '$user_js'" >&2
+        return 1
+    fi
+    t OK "Enabled userChrome.css in user.js"
 }
 
 # Main execution
 t "Attempting to set up userChrome.css for Firefox.."
 
-FF_PATH=$(find_firefox_path)
-FF_PROFILE=$(check_base_path)
+FF_PATH=$(find_firefox_path) || exit 1
+FF_PROFILE=$(find_firefox_profile) || exit 1
+t "Found Firefox profile: $FF_PROFILE"
 
-if [ $? -eq 0 ] && [ -n "$FF_PROFILE" ]; then
-    t "Found Firefox profile: $FF_PROFILE"
-    # Check for Tree Style Tab
-    TST_ADDON_ID="treestyletab@piro.sakura.ne.jp"
-    if check_addon_installed "$FF_PROFILE" "$TST_ADDON_ID"; then
-        setup_userchrome_css
-    else
-        t ERROR "Setup failed. Please install Tree Style Tab plugin"
-    fi
+# The theme hides the normal tab bar, so don't install it without Tree Style Tab
+check_addon_installed "$FF_PROFILE" "treestyletab@piro.sakura.ne.jp"
+case $? in
+    0) ;;
+    1) t ERROR "Setup stopped. Install or enable Tree Style Tab, then try again." >&2; exit 1 ;;
+    *) t ERROR "Setup stopped. Could not check for Tree Style Tab." >&2; exit 1 ;;
+esac
 
+setup_userchrome_css || exit 1
+enable_userchrome_css || exit 1
+
+t "${BOLD}Finish these steps in Firefox:${NC}"
+echo -e "${SEL_F}1${NC}. Restart Firefox completely."
+echo -e "${SEL_F}2${NC}. Open the Tree Style Tab options and go to ${HDR_F}Advanced${NC} > ${HDR_F}User Style Sheet${NC}."
+echo -e "${SEL_F}3${NC}. Choose ${HDR_F}Load from File${NC} and pick ${SUB_F}treestyletab.css${NC} from:"
+if [[ "$OS_TYPE" == "wsl" ]]; then
+    echo "   $(wslpath -w "$DOTFILES_REPO_DIR/setup/firefox")"
 else
-    t ERROR "Setup failed. Please check the console output for details." >&2
+    echo "   $DOTFILES_REPO_DIR/setup/firefox"
 fi
+echo -e "${SEL_F}4${NC}. Optional: right-click the toolbar and untick ${HDR_F}Menu Bar${NC} to save a row."

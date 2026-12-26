@@ -20,7 +20,7 @@ DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
 [[ -f "$DOTFILES_CONFIG_DIR/.init" ]] && . "$DOTFILES_CONFIG_DIR/.init"
 # --- End Load Configuration ---
 
-# Extension installation
+# Extensions that vscode-settings.json relies on, plus general tools
 extensions=(
     "zhuangtongfa.Material-theme"
     "PKief.material-icon-theme"
@@ -30,67 +30,116 @@ extensions=(
     "esbenp.prettier-vscode"
     "ms-vscode-remote.remote-wsl"
     "christian-kohler.path-intellisense"
+    "ms-python.python"
     "ms-python.black-formatter"
+    "charliermarsh.ruff"
+    "batisteo.vscode-django"
     "irongeek.vscode-env"
     "mechatroner.rainbow-csv"
     "davidanson.vscode-markdownlint"
 )
 
-failed_exts=()
+# Print the VS Code user settings directory for this OS
+find_settings_dir() {
+    local win_path
 
-for ext in "${extensions[@]}"; do
-    if code --list-extensions | grep -qi "$ext"; then
-        t OK "${HDR_F}$ext${NC} is already installed."
-    else
-        t "Attempting to install ${HDR_F}$ext${NC}.."
-        # Attempt install; if it fails, add to the failed list
-        if ! code --install-extension "$ext" --force; then
-            t ERR "Network blocked install for ${HDR_F}$ext${NC}."
-            failed_exts+=("$ext")
+    case "$OS_TYPE" in
+        linux) echo "$HOME/.config/Code/User" ;;
+        macos) echo "$HOME/Library/Application Support/Code/User" ;;
+        wsl)
+            win_path=$(powershell.exe -NoProfile -NonInteractive -Command "\$Env:APPDATA" | tr -d '\r\n')
+            if [[ -z "$win_path" ]]; then
+                t ERROR "Could not determine the Windows APPDATA path." >&2
+                return 1
+            fi
+            echo "$(wslpath -u "$win_path")/Code/User"
+            ;;
+        *)
+            t ERROR "Unsupported OS_TYPE: '$OS_TYPE'" >&2
+            return 1
+            ;;
+    esac
+}
+
+# Copy the settings into place, backing up a different file already there
+sync_settings() {
+    local src="$DOTFILES_REPO_DIR/setup/vscode/vscode-settings.json"
+    local backup_dir="$DOTFILES_CONFIG_DIR/backups"
+    local settings_dir dest backup
+
+    if [[ ! -f "$src" ]]; then
+        t ERROR "Settings file not found at: $src" >&2
+        return 1
+    fi
+
+    settings_dir=$(find_settings_dir) || return 1
+    dest="$settings_dir/settings.json"
+
+    if cmp -s "$src" "$dest"; then
+        t OK "VS Code settings are already up to date"
+        return 0
+    fi
+
+    if ! mkdir -p "$settings_dir"; then
+        t ERROR "Could not create: $settings_dir" >&2
+        return 1
+    fi
+
+    if [[ -f "$dest" ]]; then
+        backup="$backup_dir/vscode-settings.json.$(date +%Y%m%d-%H%M%S)"
+        if ! mkdir -p "$backup_dir" || ! command cp "$dest" "$backup"; then
+            t ERROR "Could not back up '$dest', leaving it unchanged." >&2
+            return 1
         fi
+        t "Backed up existing settings to $backup"
     fi
-done
 
-# Final Summary
-if [ ${#failed_exts[@]} -ne 0 ]; then
-    echo -e "\n${WARN} --- ${WARN} MANUAL ACTION REQUIRED  --- ${NC}"
-    t WARN "The following extensions could not be installed automatically due to network/SSL restrictions:"
-    for f in "${failed_exts[@]}"; do
-        echo -e "  - $f"
+    if ! command cp "$src" "$dest"; then
+        t ERROR "Could not copy the settings to '$dest'" >&2
+        return 1
+    fi
+    t OK "VS Code settings synced to: ${VAL_F}$dest${NC}"
+}
+
+# Install any extensions that are missing
+install_extensions() {
+    local installed ext
+    local failed_exts=()
+
+    if ! command -v code &> /dev/null; then
+        t ERROR "'code' command not found, so no extensions were installed." >&2
+        return 1
+    fi
+
+    if ! installed=$(code --list-extensions); then
+        t ERROR "Could not list the installed VS Code extensions." >&2
+        return 1
+    fi
+    installed=$(tr -d '\r' <<< "$installed")
+
+    for ext in "${extensions[@]}"; do
+        if grep -qixF -- "$ext" <<< "$installed"; then
+            t OK "${HDR_F}$ext${NC} is already installed."
+        else
+            t "Attempting to install ${HDR_F}$ext${NC}.."
+            if ! code --install-extension "$ext" --force; then
+                t ERR "Could not install ${HDR_F}$ext${NC}."
+                failed_exts+=("$ext")
+            fi
+        fi
     done
-    echo -e "\nTo fix this, please search for them in the VS Code Marketplace UI (Ctrl+Shift+X) and click 'Install'."
-    echo -e "${HDR_F}---------------------------------------------------------------------${NC}"
-else
-    t SUCCESS "All extensions synced successfully!"
-fi
 
-# settings.json copy
-src=$DOTFILES_REPO_DIR/setup/vscode/vscode-settings.json
-
-if [[ "$OS_TYPE" == "linux" ]]; then
-    profile_base_path="$HOME/.config/Code/User"
-    dest="$profile_base_path/settings.json"
-elif [[ "$OS_TYPE" == "wsl" ]]; then
-    raw_win_appdata=$(powershell.exe -NoProfile -NonInteractive -Command "\$Env:APPDATA" | tr -d '\r\n')
-
-    if [ -n "$raw_win_appdata" ]; then
-        profile_base_path=$(wslpath -u "$raw_win_appdata")/Code/User
-    else
-        raw_win_userprofile=$(powershell.exe -NoProfile -NonInteractive -Command "\$Env:USERPROFILE" | tr -d '\r\n')
-        profile_base_path=$(wslpath -u "$raw_win_userprofile")/AppData/Roaming/Code/User
+    if [[ ${#failed_exts[@]} -ne 0 ]]; then
+        t WARN "These extensions could not be installed. The errors above say why:"
+        printf '  - %s\n' "${failed_exts[@]}"
+        echo "To install them by hand, search for them in the Extensions view (Ctrl+Shift+X)."
+        return 1
     fi
-    dest=$profile_base_path/settings.json
-elif [[ "$OS_TYPE" == "macos" ]]; then
-    profile_base_path="$HOME/Library/Application Support/Code/User"
-    dest="$profile_base_path/settings.json"
-fi
+    t SUCCESS "All extensions synced successfully!"
+}
 
-mkdir -p "$(dirname "$dest")"
-
-# if [ -f "$dest" ]; then
-#     cp "$dest" "${dest}.bak"
-#     t INFO "Backed up existing VS Code settings to settings.json.bak"
-# fi
-
-cpp -q "$src" "$dest"
-t OK "VS Code settings synced to: ${VAL_F}$dest${NC}"
+# Main execution. Settings go first so a blocked network can't hold them up.
+status=0
+sync_settings || status=1
+install_extensions || status=1
+exit "$status"

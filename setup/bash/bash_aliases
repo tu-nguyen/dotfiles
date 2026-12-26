@@ -88,7 +88,7 @@ if ! command -v pd &> /dev/null; then
 fi
 
 # cat
-alias qat="$(command -v cat)"
+alias qat="$(type -P cat)"  # not command -v, which returns the cat alias on reload
 alias cat="$(command -v batcat || command -v bat || echo 'cat') --paging=never"
 alias p='cat'
 

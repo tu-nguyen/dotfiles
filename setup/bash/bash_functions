@@ -333,7 +333,7 @@ function post_r() {
 
 # Re-run dotfiles sync
 r() {
-    pre_r
+    pre_r || return 1
 
     ./install.sh
 
@@ -342,7 +342,7 @@ r() {
 
 # Re-run just bash sync (forced y)
 rr() {
-    pre_r
+    pre_r  || return 1
 
     FORCE_YES=1 ./install.sh bash-only
 
@@ -351,7 +351,7 @@ rr() {
 
 # Reset and pull latest from repo, then re-run just bash sync (forced y)
 rrr() {
-    pre_r
+    pre_r || return 1
 
     clone_or_pull_dotfiles -rb
 

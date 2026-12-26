@@ -394,7 +394,19 @@ alias coupg='composer upgrade'
 alias cols='composer list'
 
 # fnm / npm / node
-alias update-node='fnm install --lts && LTS_VER=$(fnm list | grep "lts-latest" | awk "{print \$2}") && fnm default "$LTS_VER" && date +%s > "$DOTFILES_CONFIG_DIR/.node_update_timestamp" && echo "Node LTS updated to $LTS_VER"'
+# alias update-node='fnm install --lts && LTS_VER=$(fnm list | grep "lts-latest" | awk "{print \$2}") && fnm default "$LTS_VER" && date +%s > "$DOTFILES_CONFIG_DIR/.node_update_timestamp" && echo "Node LTS updated to $LTS_VER"'
+function update-node() {
+    local lts_ver
+    fnm install --lts || return 1
+    lts_ver=$(fnm list | awk '/lts-latest/ {print $2; exit}')
+    if [[ -z "$lts_ver" ]]; then
+        t ERR "Could not find the latest LTS version in fnm"
+        return 1
+    fi
+    fnm default "$lts_ver" || return 1
+    date +%s > "$DOTFILES_CONFIG_DIR/.node_update_timestamp"
+    echo "Node LTS updated to $lts_ver"
+}
 alias nr='npm run'
 alias nls='npm list --depth=0 2>/dev/null'
 alias ni='npm install'

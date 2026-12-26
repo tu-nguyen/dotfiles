@@ -110,7 +110,7 @@ check_base_path() {
             local full_profile_path="$FF_PATH/$default_profile_dir"
             if [ -d "$full_profile_path" ]; then
                 # Check file count
-                local local file_count=$(find "$full_profile_path" -maxdepth 1 -type f | grep -c .)
+                local file_count=$(find "$full_profile_path" -maxdepth 1 -type f | grep -c .)
                 if (( file_count >= MIN_FILES_REQUIRED )); then
                     echo "$full_profile_path"
                     return 0 # Found and returned

@@ -442,7 +442,7 @@ pdfman() {
 printv() {
     local show_limited=false
     local env_file=""
-    local limit_vars=("BASE_URL" "ALLOWED_HOSTS" "ENFIRONMENT", "POSTGRES_HOST", "POSTGRES_DB")
+    local limit_vars=("BASE_URL" "ALLOWED_HOSTS" "ENVIRONMENT" "POSTGRES_HOST" "POSTGRES_DB")
 
     # Check for -l flag
     if [[ "$1" == "-l" ]]; then
@@ -583,6 +583,102 @@ ff() {
     find . -type f -iname '*'"$*"'*' -ls ;
 }
 
+# Show what is listening on a port, use -k to stop it
+port() {
+    local kill_it=false port="" pids pid left
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -k|--kill) kill_it=true ;;
+            *)         port="$1" ;;
+        esac
+        shift
+    done
+
+    if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+        t ERR "Usage: port [-k] <port number>"
+        return 1
+    fi
+    port=$((10#$port))
+
+    if ! command -v lsof &> /dev/null; then
+        t ERR "lsof is not installed"
+        return 1
+    fi
+
+    # Listeners only, so -k never stops a browser that is just connected to the port
+    pids=$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u)
+    if [[ -z "$pids" ]]; then
+        # lsof can't see other users' programs without sudo
+        # ("command", because plain ss is the starship theme switch)
+        if [[ -n "$(command ss -Hltn "sport = :$port" 2>/dev/null)" ]]; then
+            t WARN "Port $port is in use by another user, see it with: sudo lsof -nP -iTCP:$port -sTCP:LISTEN"
+            return 1
+        fi
+        t INFO "Nothing is listening on port $port"
+        return 1
+    fi
+
+    lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null
+    [[ "$kill_it" == true ]] || return 0
+
+    for pid in $pids; do
+        kill "$pid" || t ERR "Could not stop process $pid"
+    done
+
+    # Give it up to 3 seconds to shut down cleanly
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        left=$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u)
+        [[ -z "$left" ]] && break
+        sleep 0.2
+    done
+    if [[ -n "$left" ]]; then
+        t WARN "Port $port is still in use, force it with: kill -9 ${left//$'\n'/ }"
+        return 1
+    fi
+    t OK "Port $port is free"
+}
+
+# Copy a file or piped output to the clipboard
+clip() {
+    local text
+
+    if [[ $# -gt 1 || ( $# -eq 0 && -t 0 ) ]]; then
+        t ERR "Usage: clip <file>, or: <command> | clip"
+        return 1
+    fi
+    if [[ $# -eq 1 && ( ! -f "$1" || ! -r "$1" ) ]]; then
+        t ERR "Cannot read file: $1"
+        return 1
+    fi
+
+    # $( ) drops the last newline, so pasting a command doesn't run it right away
+    text=$(command cat -- "${1:--}")
+    if [[ -z "$text" ]]; then
+        t WARN "Nothing to copy"
+        return 1
+    fi
+
+    if [[ -n "$WSL_DISTRO_NAME" ]]; then
+        # Not clip.exe, it garbles emoji and accents
+        printf '%s' "$text" | powershell.exe -NoProfile -Command \
+            '$in = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8); Set-Clipboard -Value $in.ReadToEnd() -ErrorAction Stop'
+    elif command -v pbcopy &> /dev/null; then
+        printf '%s' "$text" | LC_CTYPE=UTF-8 pbcopy
+    elif [[ -n "$WAYLAND_DISPLAY" ]] && command -v wl-copy &> /dev/null; then
+        printf '%s' "$text" | wl-copy
+    elif command -v xclip &> /dev/null; then
+        printf '%s' "$text" | xclip -selection clipboard
+    elif command -v xsel &> /dev/null; then
+        printf '%s' "$text" | xsel --clipboard --input
+    else
+        t ERR "No clipboard tool found, install wl-clipboard or xclip"
+        return 1
+    fi || { t ERR "Could not copy to the clipboard"; return 1; }
+
+    t OK "Copied ${#text} characters"
+}
+
 # Function to update uv
 _update_uv() {
     # Determine python version: Argument > Env Var > 3.13
@@ -707,9 +803,9 @@ jat() {
     jq --color-output . "$@" | bat
 }
 
-# Pretty print out yaml with jq
+# Print out yaml with syntax colors
 yat() {
-    jq --color-output . "$@" | bat
+    bat --language yaml "$@"
 }
 
 # ------------------------------------------
@@ -727,7 +823,7 @@ ddgs() {
 
 # Duckduckgo search alt
 ddg() {
-    dict "$@"
+    ddgs "$@"
 }
 
 # Dictionary search (Merriam-Webster)
@@ -1549,11 +1645,12 @@ function print_asana_status() {
     # Calculate time remaining (handling empty due dates)
     local time_remaining="TIME REMAINING: ENDED"
     if [[ "$due_on" != "null" && -n "$due_on" ]]; then
-        local end=$(date -d "$due_on" +%s 2>/dev/null || date -j -f "%Y-%m-%d" "$due_on" +%s)
-        local now=$(date +%s)
-        local secs_left=$((end - NOW))
-        if (( secs_left > 0 )); then
-            local days=$(( secs_left / 86400 ))
+        # Compare whole days, so a project due today has 0 days left instead of being over
+        local today=$(date +%F)
+        if [[ ! "$due_on" < "$today" ]]; then
+            local end=$(date -d "$due_on" +%s 2>/dev/null || date -j -f "%Y-%m-%d" "$due_on" +%s)
+            local start=$(date -d "$today" +%s 2>/dev/null || date -j -f "%Y-%m-%d" "$today" +%s)
+            local days=$(( (end - start + 43200) / 86400 ))  # half a day extra absorbs clock changes
             time_remaining="TIME REMAINING: ${KEY_F}${days}${NC} days"
         fi
     fi

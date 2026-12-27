@@ -225,6 +225,25 @@ fi
 
 # TODO: nvim
 
+# fzf keys: Ctrl-R history, Ctrl-T files, Alt-C folders
+if command -v fzf &> /dev/null; then
+    # Debian/Ubuntu name it fdfind. Includes dotfiles, skips whatever .gitignore does
+    for fd_bin in fdfind fd; do
+        if type -P "$fd_bin" &> /dev/null; then
+            export FZF_CTRL_T_COMMAND="$fd_bin --hidden --exclude .git --exclude .cache"
+            export FZF_ALT_C_COMMAND="$FZF_CTRL_T_COMMAND --type d"
+            break
+        fi
+    done
+    unset fd_bin
+
+    if fzf --bash &> /dev/null; then
+        eval "$(fzf --bash)"  # 0.48 and newer
+    elif [[ -r /usr/share/doc/fzf/examples/key-bindings.bash ]]; then
+        . /usr/share/doc/fzf/examples/key-bindings.bash
+    fi
+fi
+
 # direnv hook
 export DIRENV_LOG_FORMAT=""
 if command -v direnv &> /dev/null; then

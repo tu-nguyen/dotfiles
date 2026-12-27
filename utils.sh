@@ -388,7 +388,7 @@ reset_pre() {
             return 1
         fi
 
-        local linux_packages=("coreutils" "less" "iptables" "mpv")
+        local linux_packages=("coreutils" "less" "iptables" "lsof" "mpv")
         _install_packages "${linux_packages[@]}"
 
         # Post bat stuff

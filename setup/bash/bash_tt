@@ -163,6 +163,7 @@ mvg|file dir|move, then go there
 rmd|dir|delete a folder, no questions
 * folder|dir|open in file manager
 * mx|file|make executable
+* clip|file|copy a file or piped output
 
 # getting around
 * ~||home
@@ -205,6 +206,7 @@ nowdate||date
 # network
 * myip||public IP address
 * ports||open ports
+* port|3000|what is using a port, -k stops it
 * ping|host|ping 5 times
 p4||ping 4.2.2.2, 4 times
 header|url|HTTP headers
@@ -451,7 +453,9 @@ function btt() {
     printf "${SUB_F}shortcuts:${NC}\n"
     printf "  ${EXE_F}Ctrl+a${NC}               ${H2}→${NC} Start of line\n"
     printf "  ${EXE_F}Ctrl+e${NC}               ${H2}→${NC} End of line\n"
-    printf "  ${EXE_F}Ctrl+r${NC}               ${H2}→${NC} Reverse search history\n"
+    printf "  ${EXE_F}Ctrl+r${NC}               ${H2}→${NC} Search history (fuzzy)\n"
+    printf "  ${EXE_F}Ctrl+t${NC}               ${H2}→${NC} Pick files to insert (fuzzy)\n"
+    printf "  ${EXE_F}Alt+c${NC}                ${H2}→${NC} Pick a folder to go to (fuzzy)\n"
     printf "  ${EXE_F}Ctrl+c${NC}               ${H2}→${NC} Cancel command\n"
     printf "  ${EXE_F}Ctrl+d${NC}               ${H2}→${NC} Logout/EOF\n"
     printf "%s\n" "$br"

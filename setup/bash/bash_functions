@@ -639,6 +639,77 @@ port() {
     t OK "Port $port is free"
 }
 
+# Print the host names in an ssh config and the files it includes: <file> <depth>
+_ssh_ls_hosts() {
+    local file="$1" depth="${2:-0}" kind value
+    # Same limit as ssh, stops files that include each other
+    [[ -f "$file" && -r "$file" ]] && (( depth <= 16 )) || return 0
+
+    while read -r kind value; do
+        if [[ "$kind" == "host" ]]; then
+            printf '%s\n' "$value"
+            continue
+        fi
+        case "$value" in
+            "~/"*) value="$HOME/${value#\~/}" ;;
+            /*)    ;;
+            *)     value="$HOME/.ssh/$value" ;;
+        esac
+        # compgen expands wildcards such as config.d/*
+        while IFS= read -r value; do
+            _ssh_ls_hosts "$value" $((depth + 1))
+        done < <(compgen -G "$value")
+    done < <(awk '
+        {
+            sub(/\r$/, ""); sub(/^[ \t]+/, "")
+            if ($0 == "" || /^#/) next
+            # Both "Host name" and "Host=name" are valid
+            sub(/[ \t]*=[ \t]*|[ \t]+/, " ")
+            key = tolower($1)
+            if (key != "host" && key != "include") next
+            for (i = 2; i <= NF; i++) {
+                if ($i ~ /^#/) break
+                gsub(/"/, "", $i)
+                # Patterns such as "Host *" are settings, not servers
+                if (key == "host" && $i ~ /[*?!]/) continue
+                print key, $i
+            }
+        }' "$file")
+}
+
+# List the servers in ~/.ssh/config as name, user@hostname and port
+ssh-ls() {
+    local config="$HOME/.ssh/config" hosts name settings user hostname port width=0
+
+    if [[ ! -r "$config" ]]; then
+        t ERR "Cannot read $config"
+        return 1
+    fi
+
+    hosts=$(_ssh_ls_hosts "$config" | awk '!seen[$0]++')
+    if [[ -z "$hosts" ]]; then
+        t INFO "No hosts in $config"
+        return 0
+    fi
+
+    while IFS= read -r name; do
+        (( ${#name} > width )) && width=${#name}
+    done <<< "$hosts"
+
+    while IFS= read -r name; do
+        # Let ssh work out the values, so defaults from "Host *" count too
+        if ! settings=$(command ssh -G -F "$config" -- "$name" 2>&1 < /dev/null); then
+            t ERR "ssh could not read the settings for $name: $settings"
+            return 1
+        fi
+        user=$(awk '$1 == "user" { print $2; exit }' <<< "$settings")
+        hostname=$(awk '$1 == "hostname" { print $2; exit }' <<< "$settings")
+        port=$(awk '$1 == "port" { print $2; exit }' <<< "$settings")
+        [[ "$port" == "22" ]] && port="" || port="  port $port"
+        printf "${KEY_F}%-${width}s${NC}  %s${ARGS_F}%s${NC}\n" "$name" "$user@$hostname" "$port"
+    done <<< "$hosts"
+}
+
 # Copy a file or piped output to the clipboard
 clip() {
     local text

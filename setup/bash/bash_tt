@@ -210,6 +210,7 @@ nowdate||date
 * myip||public IP address
 * ports||open ports
 * port|3000|what is using a port, -k stops it
+* ssh-ls||servers in your ssh config
 * ping|host|ping 5 times
 p4||ping 4.2.2.2, 4 times
 header|url|HTTP headers
@@ -633,6 +634,7 @@ function sshtt() {
     printf "  ${EXE_F}ssh -D 9999${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}                         ${H2}→${NC} SOCKS proxy on port 9999, for browsing through the server\n"
     printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${EXE_F}\"${NC}${ARGS_F}some_command${NC}${EXE_F}\"${NC}                  ${H2}→${NC} Run a single command\n"
     printf "  ${EXE_F}ssh -X${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${ARGS_F}some_app${NC}                     ${H2}→${NC} Run a graphical app from the server\n"
+    printf "  ${EXE_F}ssh-ls${NC}                                              ${H2}→${NC} List the servers in ~/.ssh/config\n"
     printf "%s\n" "$br"
 }
 

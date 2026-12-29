@@ -1470,6 +1470,158 @@ _testytest_prompt() {
 }
 
 # ------------------------------------------
+# Notes
+# ------------------------------------------
+# Run ssh for noteynote: <host> <command>
+_noteynote_ssh() {
+    command ssh -T -o ConnectTimeout=8 -- "$1" "$2"
+}
+
+# Download the note to a file. Returns 44 if it isn't on the server
+_noteynote_fetch() {
+    local host="$1" remote="$2" out="$3" rc
+    _noteynote_ssh "$host" "[ -f $remote ] || exit 44; cat -- $remote" < /dev/null > "$out"
+    rc=$?
+    case $rc in
+        0)  ;;
+        44) command rm -f "$out" ;;
+        *)  command rm -f "$out"; t ERROR "Could not read the note from ${H2}$host${NC}" ;;
+    esac
+    return $rc
+}
+
+# Keep a private copy of a version that is about to be replaced: <file> <label>
+_noteynote_backup() {
+    local dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}/backups" base dest n=1
+    base="$dir/noteynote.$2.$(date +%Y%m%d-%H%M%S)"
+    dest="$base.md"
+    while [[ -e "$dest" ]]; do
+        dest="$base-$n.md"
+        n=$((n + 1))
+    done
+    if ! { mkdir -p "$dir" && (umask 077; command cat "$1" > "$dest"); }; then
+        t ERROR "Could not save a backup, so nothing was changed"
+        return 1
+    fi
+    t INFO "Previous $2 version saved to ${FILE_F}$dest${NC}"
+}
+
+# Show your Obsidian note, use edit, push or pull to change and sync it over ssh
+noteynote() {
+    local dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}/_noteynote"
+    local note="$dir/note.md" synced="$dir/.synced.md" settings="$dir/.remote" new="$dir/.new.md"
+    local host="" path="" remote size rc
+
+    # Settings: line 1 is the ssh host, line 2 the path on the server
+    [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
+
+    if [[ "$1" == "setup" ]]; then
+        # The local shell turns ~ into this computer's home, the server's home was meant
+        local new_host="$2" new_path="${3#"$HOME"/}"
+        new_path="${new_path#\~/}"
+        if [[ $# -ne 3 || ! "$new_host" =~ ^[^-[:space:]][^[:space:]]*$ || "$new_path" != *.md ]]; then
+            t ERR "Usage: noteynote setup <user@server> <path to the .md on the server>"
+            return 1
+        fi
+        # A note from another place must not end up being pushed to the new one
+        if [[ -f "$note" && "$host|$path" != "$new_host|$new_path" ]]; then
+            _noteynote_backup "$note" "local" || return 1
+            command rm -f "$note" "$synced"
+        fi
+        mkdir -p "$dir" && chmod 700 "$dir" && printf '%s\n' "$new_host" "$new_path" > "$settings" || return 1
+        t OK "Using ${H2}$new_path${NC} on ${H2}$new_host${NC}"
+        [[ -f "$note" ]] || noteynote pull
+        return
+    fi
+
+    if [[ -z "$host" || -z "$path" ]]; then
+        t ERR "Not set up yet. Run: noteynote setup <user@server> <path to the .md on the server>"
+        return 1
+    fi
+    remote="'${path//\'/\'\\\'\'}'"  # quoted for the server's shell
+
+    case "$1" in
+        "")
+            if [[ ! -f "$note" ]]; then
+                noteynote pull || return 1
+            fi
+            if command -v bat &> /dev/null; then
+                bat --language markdown --style plain "$note"
+            else
+                command cat "$note"
+            fi
+            cmp -s "$note" "$synced" || t WARN "Not pushed yet, run: noteynote push"
+            ;;
+
+        edit)
+            if [[ ! -f "$note" ]]; then
+                noteynote pull
+                rc=$?
+                (( rc == 0 || rc == 44 )) || return 1
+            fi
+            ${EDITOR:-vim} "$note" || return 1
+            [[ -f "$note" ]] || return 0
+            cmp -s "$note" "$synced" || t INFO "Run ${EXE_F}noteynote push${NC} to send it to the server"
+            ;;
+
+        pull)
+            _noteynote_fetch "$host" "$remote" "$new"
+            rc=$?
+            if (( rc == 44 )); then
+                t WARN "There is no note at $path on $host"
+                return 44
+            fi
+            (( rc == 0 )) || return 1
+
+            # Local edits that were never pushed would be lost otherwise
+            if [[ -f "$note" ]] && ! cmp -s "$note" "$synced" && ! cmp -s "$note" "$new"; then
+                _noteynote_backup "$note" "local" || return 1
+            fi
+            command cp "$new" "$synced" && command mv -f "$new" "$note" || return 1
+            t OK "Pulled from ${H2}$host${NC}"
+            ;;
+
+        push)
+            if [[ ! -f "$note" ]]; then
+                t ERR "Nothing to push, write something first with: noteynote edit"
+                return 1
+            fi
+
+            _noteynote_fetch "$host" "$remote" "$new"
+            rc=$?
+            if (( rc == 0 )); then
+                if cmp -s "$note" "$new"; then
+                    command mv -f "$new" "$synced"
+                    t OK "The server already has this version"
+                    return 0
+                fi
+                cmp -s "$new" "$synced" || t WARN "The server had changes you never pulled, replacing them"
+                _noteynote_backup "$new" "server" || return 1
+            elif (( rc != 44 )); then
+                return 1
+            fi
+
+            # Send a snapshot to a temporary file and check its size, so a dropped connection can't
+            # cut the note short. Writing in place keeps the note's owner and permissions
+            command cp "$note" "$new" || return 1
+            size=$(($(command wc -c < "$new")))
+            if ! _noteynote_ssh "$host" "f=\$(mktemp) || exit 1; trap 'rm -f \"\$f\"' EXIT; cat > \"\$f\" && [ \"\$(wc -c < \"\$f\")\" -eq $size ] && cat \"\$f\" > $remote" < "$new"; then
+                command rm -f "$new"
+                t ERROR "Push failed, your local note is unchanged"
+                return 1
+            fi
+            command mv -f "$new" "$synced"
+            t OK "Pushed to ${H2}$host${NC}"
+            ;;
+
+        *)
+            t ERR "Usage: noteynote [edit | push | pull | setup <user@server> <path>]"
+            return 1
+            ;;
+    esac
+}
+
+# ------------------------------------------
 # Azure Functions
 # ------------------------------------------
 # Clear the azure cli cache

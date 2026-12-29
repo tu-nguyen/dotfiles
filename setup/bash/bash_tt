@@ -165,6 +165,9 @@ rmd|dir|delete a folder, no questions
 * mx|file|make executable
 * clip|file|copy a file or piped output
 
+# notes
+* noteynote|push/pull|show or sync your Obsidian note
+
 # getting around
 * ~||home
 * ..||up one

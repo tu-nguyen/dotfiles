@@ -1477,17 +1477,107 @@ _noteynote_ssh() {
     command ssh -T -o ConnectTimeout=8 -- "$1" "$2"
 }
 
-# Download the note to a file. Returns 44 if it isn't on the server
-_noteynote_fetch() {
-    local host="$1" remote="$2" out="$3" rc
-    _noteynote_ssh "$host" "[ -f $remote ] || exit 44; cat -- $remote" < /dev/null > "$out"
-    rc=$?
-    case $rc in
-        0)  ;;
-        44) command rm -f "$out" ;;
-        *)  command rm -f "$out"; t ERROR "Could not read the note from ${H2}$host${NC}" ;;
+# Run curl for noteynote and print the HTTP status: <login file> <url> [curl options]
+# The login goes through a file, so the password never shows up in the process list
+_noteynote_web() {
+    local login="$1" url="$2"
+    shift 2
+    command curl -q -sS --globoff --connect-timeout 8 --max-time 60 -K "$login" -w '%{http_code}' "$@" "$url"
+}
+
+# Explain a failed web request: <http status>
+_noteynote_web_error() {
+    case "$1" in
+        000) ;; # curl already said why
+        401|403) t ERROR "The server refused the login (HTTP $1), run noteynote setup again to change it" ;;
+        404|409) t ERROR "The folder for this note doesn't exist on the server (HTTP $1)" ;;
+        *) t ERROR "The server answered with HTTP $1" ;;
     esac
+}
+
+# Download the note to a file: <ssh|web> <host> <remote> <file> <login file>
+# Returns 44 if it isn't on the server
+_noteynote_fetch() {
+    local kind="$1" host="$2" remote="$3" out="$4" login="$5" rc code
+    if [[ "$kind" == "web" ]]; then
+        code=$(_noteynote_web "$login" "$remote" -H 'Cache-Control: no-cache' -o "$out") || code=000
+        case "$code" in
+            200) rc=0 ;;
+            404) rc=44 ;;
+            *)   rc=1; _noteynote_web_error "${code:-000}" ;;
+        esac
+    else
+        _noteynote_ssh "$host" "[ -f $remote ] || exit 44; cat -- $remote" < /dev/null > "$out"
+        rc=$?
+    fi
+
+    (( rc == 0 )) && return 0
+    command rm -f "$out"
+    (( rc == 44 )) || t ERROR "Could not read the note from ${H2}$host${NC}"
     return $rc
+}
+
+# Upload a file over the note: <ssh|web> <host> <remote> <file> <login file>
+_noteynote_send() {
+    local kind="$1" host="$2" remote="$3" file="$4" login="$5" code size
+    if [[ "$kind" == "web" ]]; then
+        code=$(_noteynote_web "$login" "$remote" -H 'Content-Type: text/markdown' -o /dev/null -T "$file") || code=000
+        case "$code" in
+            200|201|204) return 0 ;;
+        esac
+        _noteynote_web_error "${code:-000}"
+        return 1
+    fi
+
+    # Goes to a temporary file first and its size is checked, so a dropped connection can't
+    # cut the note short. Writing in place keeps the note's owner and permissions
+    size=$(($(command wc -c < "$file")))
+    _noteynote_ssh "$host" "f=\$(mktemp) || exit 1; trap 'rm -f \"\$f\"' EXIT; cat > \"\$f\" && [ \"\$(wc -c < \"\$f\")\" -eq $size ] && cat \"\$f\" > $remote" < "$file"
+}
+
+# Encode a path for a web address, keeping the slashes
+_noteynote_encode() {
+    jq -rn --arg p "$1" '$p | split("/") | map(@uri) | join("/")'
+}
+
+# Ask for the WebDAV login, check it and the note's folder, then save it: <url> <login file> <path>
+_noteynote_login() {
+    local url="$1" login="$2" path="$3" folder="" user pass code
+    if [[ "$url" == http://* ]]; then
+        t WARN "This address is not https, so your password is sent unprotected"
+    fi
+    read -r -p "Username: " user || return 1
+    read -r -s -p "Password: " pass || return 1
+    echo
+    user="$user:$pass"
+    user="${user//\\/\\\\}"
+    user="${user//\"/\\\"}"
+    (umask 077; printf 'user = "%s"\n' "$user" > "$login.new") || return 1
+
+    # Only a WebDAV server answers this with 207, a normal website doesn't
+    code=$(_noteynote_web "$login.new" "$url/" -X PROPFIND -H 'Depth: 0' -o /dev/null)
+    if [[ "$code" == "207" && "$path" == */* ]]; then
+        # Catches a full path on the server's disk, WebDAV paths start at the shared folder
+        folder="${path%/*}"
+        code=$(_noteynote_web "$login.new" "$url/$(_noteynote_encode "$folder")/" -X PROPFIND -H 'Depth: 0' -o /dev/null)
+    fi
+    if [[ "$code" == "207" ]]; then
+        command mv -f "$login.new" "$login"
+        return
+    fi
+    command rm -f "$login.new"
+    case "$code" in
+        000|401|403) _noteynote_web_error "$code" ;;
+        *)
+            if [[ -n "$folder" ]]; then
+                t ERROR "There is no folder $folder on $url (HTTP $code)"
+                t INFO "Start the path at the shared folder, such as Notes.md for a note at the top of your vault"
+            else
+                t ERROR "The server answered, but $url is not a WebDAV address (HTTP $code)"
+            fi
+            ;;
+    esac
+    return 1
 }
 
 # Keep a private copy of a version that is about to be replaced: <file> <label>
@@ -1506,39 +1596,78 @@ _noteynote_backup() {
     t INFO "Previous $2 version saved to ${FILE_F}$dest${NC}"
 }
 
-# Show your Obsidian note, use edit, push or pull to change and sync it over ssh
+# Show your Obsidian note, use edit, push or pull to change and sync it over ssh or WebDAV
 noteynote() {
     local dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}/_noteynote"
-    local note="$dir/note.md" synced="$dir/.synced.md" settings="$dir/.remote" new="$dir/.new.md"
-    local host="" path="" remote size rc
+    local note="$dir/note.md" synced="$dir/.synced.md" new="$dir/.new.md" login="$dir/.web-login"
+    local usage="noteynote setup <user@server> <path on the server>, or <https://address> <path inside the shared folder>"
+    local kind="ssh" settings host="" path="" remote rc
 
-    # Settings: line 1 is the ssh host, line 2 the path on the server
-    [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
+    # .remote is the ssh connection, .remote-web the WebDAV one, .using says which is active
+    # In both, line 1 is the server and line 2 the path of the note
+    [[ -f "$dir/.using" ]] && IFS= read -r kind < "$dir/.using"
 
     if [[ "$1" == "setup" ]]; then
         # The local shell turns ~ into this computer's home, the server's home was meant
-        local new_host="$2" new_path="${3#"$HOME"/}"
+        local new_host="${2%/}" new_path="${3#"$HOME"/}"
         new_path="${new_path#\~/}"
         if [[ $# -ne 3 || ! "$new_host" =~ ^[^-[:space:]][^[:space:]]*$ || "$new_path" != *.md ]]; then
-            t ERR "Usage: noteynote setup <user@server> <path to the .md on the server>"
+            t ERR "Usage: $usage"
             return 1
         fi
+        mkdir -p "$dir" && chmod 700 "$dir" || return 1
+
+        kind="ssh" settings="$dir/.remote"
+        if [[ "$new_host" == http://* || "$new_host" == https://* ]]; then
+            if [[ "$new_host" == *@* || "$new_host" == *\?* || "$new_host" == *\#* ]]; then
+                t ERR "Use the plain address, you'll be asked for the login"
+                return 1
+            fi
+            kind="web" settings="$dir/.remote-web"
+            new_path="${new_path#/}"
+            _noteynote_login "$new_host" "$login" "$new_path" || return 1
+        fi
+
         # A note from another place must not end up being pushed to the new one
-        if [[ -f "$note" && "$host|$path" != "$new_host|$new_path" ]]; then
+        [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
+        if [[ -f "$note" && -n "$host" && "$host|$path" != "$new_host|$new_path" ]]; then
             _noteynote_backup "$note" "local" || return 1
             command rm -f "$note" "$synced"
         fi
-        mkdir -p "$dir" && chmod 700 "$dir" && printf '%s\n' "$new_host" "$new_path" > "$settings" || return 1
+        printf '%s\n' "$new_host" "$new_path" > "$settings" && echo "$kind" > "$dir/.using" || return 1
         t OK "Using ${H2}$new_path${NC} on ${H2}$new_host${NC}"
         [[ -f "$note" ]] || noteynote pull
         return
     fi
 
+    if [[ "$1" == "use" ]]; then
+        case "$2" in
+            ssh) settings="$dir/.remote" ;;
+            web) settings="$dir/.remote-web" ;;
+            *)   t ERR "Usage: noteynote use <ssh | web>"; return 1 ;;
+        esac
+        if [[ ! -f "$settings" ]]; then
+            t ERR "$2 is not set up yet. Run: $usage"
+            return 1
+        fi
+        echo "$2" > "$dir/.using" || return 1
+        IFS= read -r host < "$settings"
+        t OK "Now using $2: ${H2}$host${NC}"
+        return 0
+    fi
+
+    settings="$dir/.remote"
+    [[ "$kind" == "web" ]] && settings="$dir/.remote-web"
+    [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
     if [[ -z "$host" || -z "$path" ]]; then
-        t ERR "Not set up yet. Run: noteynote setup <user@server> <path to the .md on the server>"
+        t ERR "Not set up yet. Run: $usage"
         return 1
     fi
-    remote="'${path//\'/\'\\\'\'}'"  # quoted for the server's shell
+    if [[ "$kind" == "web" ]]; then
+        remote="$host/$(_noteynote_encode "$path")" || return 1
+    else
+        remote="'${path//\'/\'\\\'\'}'"  # quoted for the server's shell
+    fi
 
     case "$1" in
         "")
@@ -1565,7 +1694,7 @@ noteynote() {
             ;;
 
         pull)
-            _noteynote_fetch "$host" "$remote" "$new"
+            _noteynote_fetch "$kind" "$host" "$remote" "$new" "$login"
             rc=$?
             if (( rc == 44 )); then
                 t WARN "There is no note at $path on $host"
@@ -1587,7 +1716,7 @@ noteynote() {
                 return 1
             fi
 
-            _noteynote_fetch "$host" "$remote" "$new"
+            _noteynote_fetch "$kind" "$host" "$remote" "$new" "$login"
             rc=$?
             if (( rc == 0 )); then
                 if cmp -s "$note" "$new"; then
@@ -1601,11 +1730,9 @@ noteynote() {
                 return 1
             fi
 
-            # Send a snapshot to a temporary file and check its size, so a dropped connection can't
-            # cut the note short. Writing in place keeps the note's owner and permissions
+            # Send a snapshot, so what was sent is also what gets recorded as synced
             command cp "$note" "$new" || return 1
-            size=$(($(command wc -c < "$new")))
-            if ! _noteynote_ssh "$host" "f=\$(mktemp) || exit 1; trap 'rm -f \"\$f\"' EXIT; cat > \"\$f\" && [ \"\$(wc -c < \"\$f\")\" -eq $size ] && cat \"\$f\" > $remote" < "$new"; then
+            if ! _noteynote_send "$kind" "$host" "$remote" "$new" "$login"; then
                 command rm -f "$new"
                 t ERROR "Push failed, your local note is unchanged"
                 return 1
@@ -1615,7 +1742,7 @@ noteynote() {
             ;;
 
         *)
-            t ERR "Usage: noteynote [edit | push | pull | setup <user@server> <path>]"
+            t ERR "Usage: noteynote [edit | push | pull | use <ssh | web>], or: $usage"
             return 1
             ;;
     esac

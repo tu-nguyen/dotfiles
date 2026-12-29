@@ -44,7 +44,11 @@ if [[ "$OS_TYPE" == "wsl" ]]; then
     path_append "/c/Windows/System32"
     path_append "/c/Windows"
     path_append "/c/Windows/System32/WindowsPowerShell/v1.0"
-    path_append "/c/Users/valcr/AppData/Local/Programs/Microsoft VS Code/bin"
+    # VS Code, installed for one Windows user (any name) or for everyone
+    for vscode_bin in /c/Users/*/"AppData/Local/Programs/Microsoft VS Code/bin" "/c/Program Files/Microsoft VS Code/bin"; do
+        [[ -f "$vscode_bin/code" ]] && path_append "$vscode_bin"
+    done
+    unset vscode_bin
     path_append "/c/Program Files/Docker/Docker/resources/bin"
 fi
 

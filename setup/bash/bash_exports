@@ -33,6 +33,12 @@ path_prepend "$HOME/.local/bin"
 # On macos, it is often /usr/bin/java (symlink)
 export JAVA_HOME="/usr"
 
+# Node (and VS Code in WSL) only trusts its own certificates by default. Add the
+# system's, so it also works on networks that use their own, such as at work
+if [[ -z "$NODE_EXTRA_CA_CERTS" && -r "/etc/ssl/certs/ca-certificates.crt" ]]; then
+    export NODE_EXTRA_CA_CERTS="/etc/ssl/certs/ca-certificates.crt"
+fi
+
 # export PATH=$PATH:$HOME/.local/bin
 # export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 # export PYTHONPATH="$(which python3):$PYTHONPATH"

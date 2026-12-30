@@ -20,6 +20,12 @@ DOTFILES_CONFIG_DIR="$HOME/.config/dotfiles"
 [[ -f "$DOTFILES_CONFIG_DIR/.init" ]] && . "$DOTFILES_CONFIG_DIR/.init"
 # --- End Load Configuration ---
 
+# Same as in bash_exports, for a first install where that isn't loaded yet
+system_certs="/etc/ssl/certs/ca-certificates.crt"
+if [[ -z "$NODE_EXTRA_CA_CERTS" && -r "$system_certs" ]]; then
+    export NODE_EXTRA_CA_CERTS="$system_certs"
+fi
+
 # Extensions that vscode-settings.json relies on, plus general tools
 extensions=(
     "zhuangtongfa.Material-theme"
@@ -104,7 +110,7 @@ sync_settings() {
 # Install any extensions that are missing
 install_extensions() {
     local installed ext
-    local failed_exts=()
+    local tried_exts=() failed_exts=()
 
     if ! command -v code &> /dev/null; then
         t ERROR "'code' command not found, so no extensions were installed." >&2
@@ -122,12 +128,23 @@ install_extensions() {
             t OK "${HDR_F}$ext${NC} is already installed."
         else
             t "Attempting to install ${HDR_F}$ext${NC}.."
-            if ! code --install-extension "$ext" --force; then
-                t ERR "Could not install ${HDR_F}$ext${NC}."
-                failed_exts+=("$ext")
-            fi
+            code --install-extension "$ext" --force
+            tried_exts+=("$ext")
         fi
     done
+
+    # In WSL, code reports success even when an install fails, so look at the list again
+    if [[ ${#tried_exts[@]} -ne 0 ]]; then
+        if ! installed=$(code --list-extensions); then
+            t ERROR "Could not check which VS Code extensions were installed." >&2
+            return 1
+        fi
+        installed=$(tr -d '\r' <<< "$installed")
+
+        for ext in "${tried_exts[@]}"; do
+            grep -qixF -- "$ext" <<< "$installed" || failed_exts+=("$ext")
+        done
+    fi
 
     if [[ ${#failed_exts[@]} -ne 0 ]]; then
         t WARN "These extensions could not be installed. The errors above say why:"

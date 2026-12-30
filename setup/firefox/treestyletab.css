@@ -52,7 +52,12 @@ tab-item-substance.active .label {
 /* Unread tabs: pastel blue accent */
 tab-item-substance.unread:not(.active) .label {
     color: var(--pastel-blue) !important;
-    font-style: italic;
+}
+
+/* Tree Style Tab may make unread tabs italic itself, so turn that off too */
+tab-item-substance.unread .label,
+tab-item-substance.unread .label-content {
+    font-style: normal !important;
 }
 
 /* Unloaded tabs: slightly dimmed, but still easy to read */

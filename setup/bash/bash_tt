@@ -9,6 +9,185 @@
 # Separators
 br="${HDR_F}---------------------------------------------------------------------${NC}"
 
+# Lay a cheatsheet out in up to 3 columns, depending on how wide the terminal is.
+# Reads the sheet: a heading, then sections with a $br line before each one. Arrows are
+# lined up per section. A single line between two $br lines is printed at the bottom.
+# Piped output, such as vtt | grep undo, stays in one column.
+_tt_columns() {
+    local width="${COLUMNS:-80}"
+    [[ -t 1 ]] || width=0
+
+    # LC_ALL=C: count bytes in every awk, plain() then makes each character count once
+    LC_ALL=C command awk -v width="$width" -v hdr="$HDR_F" -v nc="$NC" '
+    function plain(s) {
+        gsub(/\033\[[0-9;]*[A-Za-z]|\033\(B|\017/, "", s)
+        gsub(/[\200-\277]/, "", s)
+        return s
+    }
+    function spaces(n) { return n > 0 ? sprintf("%" n "s", "") : "" }
+    function rule(n,   s) { if (width && n > width) n = width; while (n-- > 0) s = s "-"; return hdr s nc }
+    function most(a, b) { return a > b ? a : b }
+
+    # Split the lines of section s at the arrow, line the arrows up and measure them
+    function measure(s,   i, at, left, cmd_w, rows, other) {
+        for (i = 1; i <= len[s]; i++) {
+            at = index(line[s, i], "→")
+            left = substr(line[s, i], 1, at - 1)
+            arrow[i] = ""
+            if (at && match(left, / *(\033\[[0-9;]*m)*$/)) {
+                arrow[i] = substr(left, RSTART) substr(line[s, i], at)
+                sub(/^ */, "", arrow[i])
+                line[s, i] = substr(left, 1, RSTART - 1)
+                if (plain(line[s, i]) == "") { line[s, i] = ""; other++ }
+                else { rows++; cmd_w = most(cmd_w, length(plain(line[s, i]))) }
+            } else if (i > 1) other += 2
+        }
+        for (i = 1; i <= len[s]; i++) {
+            if (arrow[i] != "") {
+                # Below a command that has a line to itself, only indent the arrow
+                if (line[s, i] == "" && i > 2 && arrow[i - 1] == "") line[s, i] = spaces(6) arrow[i]
+                else line[s, i] = line[s, i] spaces(rows ? cmd_w + 2 - length(plain(line[s, i])) : 2) arrow[i]
+            }
+            size[s, i] = length(plain(line[s, i]))
+            wide[s] = most(wide[s], size[s, i])
+        }
+        # Only plain lists can continue in the next column, others have lines that belong together
+        list[s] = (other == 0 || (!rows && other == len[s] - 1))
+    }
+
+    # Height and width of sections a to b in one column
+    function height(a, b,   n) { for (; a <= b; a++) n += len[a] + 1; return n }
+    function widest(a, b,   n) { for (; a <= b; a++) n = most(n, wide[a]); return n }
+
+    # Width of lines from..to of section s
+    function chunk(s, from, to,   n) {
+        for (; from <= to && from <= len[s]; from++) n = most(n, size[s, from])
+        return n
+    }
+
+    # Cost of columns of these heights: the tallest one, plus a bit for the empty
+    # space below the shortest one, so that a short column does not leave a big hole
+    function cost(tall, short) { return tall + (tall - short) / 4 }
+    function least(a, b) { return a < b ? a : b }
+
+    # Best way to put sections a to b side by side: sets best_h, best_cut ("c1 c2")
+    function band(a, b,   c, d, h, w, k, per, h1, h2, h3) {
+        best_h = height(a, b); best_cut = ""
+        for (c = a; c < b; c++) {
+            w = widest(a, c) + gap
+            h1 = height(a, c); h2 = height(c + 1, b)
+            h = cost(most(h1, h2), least(h1, h2))
+            if (h < best_h && w + widest(c + 1, b) <= width) { best_h = h; best_cut = c }
+            for (d = c + 1; d < b; d++) {
+                h2 = height(c + 1, d); h3 = height(d + 1, b)
+                h = cost(most(most(h1, h2), h3), least(least(h1, h2), h3))
+                if (h < best_h && w + widest(c + 1, d) + gap + widest(d + 1, b) <= width) {
+                    best_h = h; best_cut = c " " d
+                }
+            }
+        }
+        if (a == b && list[a]) {
+            for (k = 2; k <= 3; k++) {
+                per = int((len[a] - 1 + k - 1) / k)
+                w = (k - 1) * gap
+                for (c = 0; c < k; c++) w += chunk(a, 2 + c * per, 1 + (c + 1) * per)
+                if (w <= width && per + 2 < best_h) { best_h = per + 2; best_cut = "list " k }
+            }
+        }
+    }
+
+    function put(col, text, n) { rows_in[col]++; out[col, rows_in[col]] = text; out_w[col, rows_in[col]] = n }
+
+    # Print sections a to b, cut into columns as found by band()
+    function show(a, b, cut,   part, k, c, i, s, per, last, tall, text, col_w, pad) {
+        split("", rows_in); split("", out); split("", out_w); split("", col_w)
+        k = split(cut, part, " ")
+        if (part[1] == "list") {
+            k = part[2]
+            per = int((len[a] - 1 + k - 1) / k)
+            print rule(full)
+            print line[a, 1] nc
+            for (c = 1; c <= k; c++) {
+                for (i = 2 + (c - 1) * per; i <= 1 + c * per && i <= len[a]; i++) put(c, line[a, i], size[a, i])
+                col_w[c] = chunk(a, 2 + (c - 1) * per, 1 + c * per)
+            }
+        } else {
+            k++
+            s = a
+            for (c = 1; c <= k; c++) {
+                last = c < k ? part[c] + 0 : b
+                col_w[c] = widest(s, last)
+                if (c == k) col_w[c] = most(col_w[c], full - pad)
+                pad += col_w[c] + gap
+                for (; s <= last; s++) {
+                    put(c, rule(col_w[c]), col_w[c])
+                    for (i = 1; i <= len[s]; i++) put(c, line[s, i], size[s, i])
+                }
+            }
+        }
+        for (c = 1; c <= k; c++) tall = most(tall, rows_in[c])
+        for (i = 1; i <= tall; i++) {
+            text = ""; pad = 0
+            for (c = 1; c <= k; c++) {
+                if (i <= rows_in[c] && out_w[c, i]) {
+                    text = text spaces(pad) out[c, i] nc
+                    pad = 0
+                }
+                pad += col_w[c] - (i <= rows_in[c] ? out_w[c, i] : 0) + gap
+            }
+            print text
+        }
+    }
+
+    BEGIN { gap = 3; n = 0 }
+    { gsub(/\t/, "        ") }
+    plain($0) ~ /^------+$/ { n++; next }
+    n == 0 { print; next }
+    { line[n, ++len[n]] = $0 }
+
+    END {
+        # Drop empty sections, and keep single lines for the bottom
+        for (s = 1; s <= n; s++) {
+            if (len[s] == 1) footer = footer line[s, 1] nc "\n"
+            if (len[s] < 2) continue
+            m++
+            for (i = 1; i <= len[s]; i++) line[m, i] = line[s, i]
+            len[m] = len[s]
+            measure(m)
+        }
+
+        # Stack rows of columns so that the whole sheet is short, without big empty spaces
+        for (b = 1; b <= m; b++) {
+            total[b] = -1
+            for (a = 1; a <= b; a++) {
+                band(a, b)
+                if (total[b] < 0 || total[a - 1] + best_h < total[b]) {
+                    total[b] = total[a - 1] + best_h; from[b] = a; cuts[b] = best_cut
+                }
+            }
+        }
+        for (b = m; b >= 1; b = from[b] - 1) {
+            order[++bands] = b
+            # How wide the sheet gets, for the lines between sections
+            k = split(cuts[b], part, " ")
+            w = 0
+            if (part[1] == "list") {
+                per = int((len[b] - 1 + part[2] - 1) / part[2])
+                for (c = 0; c < part[2]; c++) w += chunk(b, 2 + c * per, 1 + (c + 1) * per) + (c ? gap : 0)
+            } else {
+                a = from[b]
+                for (c = 1; c <= k; c++) { w += widest(a, part[c] + 0) + gap; a = part[c] + 1 }
+                w += widest(a, b)
+            }
+            full = most(full, w)
+        }
+        if (width && full > width) full = width
+        for (i = bands; i >= 1; i--) show(from[order[i]], order[i], cuts[order[i]])
+        if (m) print rule(full)
+        printf "%s", footer
+    }'
+}
+
 # Generalized function printer
 function print_tt() {
     local file="$1"
@@ -33,8 +212,8 @@ function print_tt() {
             # Clean up the comment (remove # and leading spaces)
             sub(/^#+ */, "", comment)
 
-            # %-20s ensures the function name column stays aligned
-            printf "  %s%-20s%s %s→%s %s\n", key_f, name, nc, h2, nc, comment
+            # _tt_columns lines the arrows up
+            printf "  %s%s%s  %s→%s %s\n", key_f, name, nc, h2, nc, comment
         }
         comment=""
         next
@@ -61,6 +240,7 @@ TT_SHEETS=(
     "dctt|docker-compose|compose"
     "pytt|python|python"
     "djtt|django|django"
+    "sqltt|sql, postgres|sql"
     "makett|makefile|make"
     "fdtt|fd, find files|fd"
     "rgtt|ripgrep, find text|rg"
@@ -204,6 +384,7 @@ folderssort||folder sizes, largest first
 mountedinfo||mounted drives and types
 dmesg10||last 10 kernel messages
 uptime||time since boot
+motd|full|startup screen, full adds kernel, shell and cpu
 update||update system packages
 * path||$PATH, one per line
 printv||environment, -l for the basics
@@ -242,6 +423,8 @@ gu||add changed files
 * gcob|branch|switch, create if missing
 * gpull||pull this branch, with rebase
 * gpush||push and set upstream
+* gpushf||force push after a rebase
+gpf||short for gpushf
 gf||fetch
 gb||recent branches
 gbr||branches and what they track
@@ -345,62 +528,47 @@ _tt_git_commands() {
     done < <(git config --get-regexp '^alias\.' 2>/dev/null)
 }
 
-# Print one entry of tt's two columns
-# Arguments: column (0 or 1), command, description
+# Print one entry of a list
+# Arguments: command, description
 _tt_cell() {
-    local text="$2 ($3)"
-    if (( $1 )); then
-        printf '%*s' "$_tt_pad" ''
-    fi
-    printf '  %s %s (%s)' "${H2}→${NC}" "${EXE_F}$2${NC}" "$3"
-    if (( $1 )); then
-        printf '\n'
-    else
-        _tt_pad=$(( ${#text} < 33 ? 34 - ${#text} : 1 )) # tt keeps this for the next call
-    fi
+    printf '  %s %s (%s)\n' "${H2}→${NC}" "${EXE_F}$1${NC}" "$2"
 }
 
 # General cheatsheet
 function tt() {
     local config_dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}"
-    local git_cmds line name args desc sheet section="" column=0 _tt_pad=0
+    local git_cmds line name args desc sheet section=""
     git_cmds=$(_tt_git_commands)
 
-    printf "${HDR_F}tt cheatsheet${NC}\n"
-    while IFS= read -r line; do
-        if [[ "$line" == "# "* ]]; then
-            section="${line#\# }"
-        elif [[ "$line" == "* "* ]]; then
-            IFS='|' read -r name args desc <<< "${line#\* }"
-            _tt_available "$name" "$git_cmds" || continue
+    {
+        printf '%s\n' "${HDR_F}tt cheatsheet${NC}"
+        while IFS= read -r line; do
+            if [[ "$line" == "# "* ]]; then
+                section="${line#\# }"
+            elif [[ "$line" == "* "* ]]; then
+                IFS='|' read -r name args desc <<< "${line#\* }"
+                _tt_available "$name" "$git_cmds" || continue
 
-            # Print a section's title once it has something to show
-            if [[ -n "$section" ]]; then
-                (( column )) && printf '\n'
-                printf '%s\n%s\n' "$br" "${SUB_F}${section}${NC}"
-                section=""
-                column=0
+                # Print a section's title once it has something to show
+                if [[ -n "$section" ]]; then
+                    printf '%s\n%s\n' "$br" "${SUB_F}${section}${NC}"
+                    section=""
+                fi
+                _tt_cell "$name" "$desc"
             fi
+        done < <(_tt_commands)
 
-            _tt_cell "$column" "$name" "$desc"
-            column=$(( 1 - column ))
-        fi
-    done < <(_tt_commands)
-    (( column )) && printf '\n'
-
-    printf '%s\n%s\n' "$br" "${SUB_F}cheatsheets${NC}"
-    column=0
-    for sheet in "${TT_SHEETS[@]}" "ttcli|sheet picker|"; do
-        IFS='|' read -r name desc _ <<< "$sheet"
-        _tt_cell "$column" "$name" "$desc"
-        column=$(( 1 - column ))
-    done
-
-    (( column )) && printf '\n'
-    _tt_own_sheet ptt personal "$config_dir/.bash_personal" set-ptt
-    _tt_own_sheet tworktt twork "$config_dir/.bash_twork" set-tworktt
-    printf '%s\n' "$br"
-    printf 'More: %s lists everything, %s searches it\n' "${EXE_F}ttt${NC}" "${EXE_F}ttt${NC} ${ARGS_F}word${NC}"
+        printf '%s\n%s\n' "$br" "${SUB_F}cheatsheets${NC}"
+        for sheet in "${TT_SHEETS[@]}" "ttcli|sheet picker|"; do
+            IFS='|' read -r name desc _ <<< "$sheet"
+            _tt_cell "$name" "$desc"
+        done
+        printf '%s\n%s\n' "$br" "${SUB_F}your own sheets${NC}"
+        _tt_own_sheet ptt personal "$config_dir/.bash_personal" set-ptt
+        _tt_own_sheet tworktt twork "$config_dir/.bash_twork" set-tworktt
+        printf '%s\n' "$br"
+        printf 'More: %s lists everything, %s searches it\n' "${EXE_F}ttt${NC}" "${EXE_F}ttt${NC} ${ARGS_F}word${NC}"
+    } | _tt_columns
 }
 
 # Print the line for a cheatsheet kept in your own config file
@@ -419,444 +587,1402 @@ _tt_own_sheet() {
     fi
 }
 
+# Color a command, with its ‹arguments› dimmed and the marks around them left out
+_tt_command() {
+    local rest="$1"
+    REPLY=""
+    while [[ "$rest" == *‹*›* ]]; do
+        REPLY+="${EXE_F}${rest%%‹*}${NC}"
+        rest="${rest#*‹}"
+        REPLY+="${ARGS_F}${rest%%›*}${NC}"
+        rest="${rest#*›}"
+    done
+    REPLY+="${EXE_F}${rest}${NC}"
+}
+
+# Print one section of a cheatsheet, with lines such as: command ‹argument› → what it does
+# A long command can have a line to itself, with "→ what it does" on the next one
+# Arguments: title. Reads the lines
+_tt_section() {
+    local row REPLY
+    printf '%s\n%s\n' "$br" "${SUB_F}$1${NC}"
+    while IFS= read -r row; do
+        case "$row" in
+            "→ "*)
+                printf '  %s %s\n' "${H2}→${NC}" "${row#→ }"
+                ;;
+            *" → "*)
+                _tt_command "${row%% → *}"
+                printf '  %s  %s %s\n' "$REPLY" "${H2}→${NC}" "${row#* → }"
+                ;;
+            *)
+                _tt_command "$row"
+                printf '  %s\n' "$REPLY"
+                ;;
+        esac
+    done
+}
+
+# Print one topic of gref. Lines get a colon, or none if they start with "+ "
+# Arguments: name, what it is. Reads the lines
+_tt_topic() {
+    local row indent
+    printf '%s\n%s %s\n' "$br" "${KEY_F}$1${NC}${H2}:${NC}" "$2"
+    while IFS= read -r row; do
+        indent="${row%%[! ]*}"
+        row="${row#"$indent"}"
+        if [[ "$row" == "+ "* ]]; then
+            printf '  %s  %s\n' "$indent" "${row#+ }"
+        else
+            printf '  %s%s %s\n' "$indent" "${H2}:${NC}" "$row"
+        fi
+    done
+}
+
 # Functions cheatsheet
 function ftt() {
-    printf "${SUB_F}functions${NC}      \n"
-    print_tt "$DOTFILES_CONFIG_DIR/.bash_functions"
+    {
+        printf "${HDR_F}functions cheatsheet${NC}\n"
+        printf "%s\n" "$br"
+        printf "${SUB_F}functions:${NC}\n"
+        print_tt "$DOTFILES_CONFIG_DIR/.bash_functions"
+        printf "%s\n" "$br"
+    } | _tt_columns
 }
 
 # Bash cheatsheet
 function btt() {
-    printf "${HDR_F}bash cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}navigation:${NC}\n"
-    printf "  ${EXE_F}cd${NC} ${DIM_F}dir${NC}               ${H2}→${NC} Change directory\n"
-    printf "  ${EXE_F}cd -${NC}                 ${H2}→${NC} Previous directory\n"
-    printf "  ${EXE_F}pwd${NC}                  ${H2}→${NC} Print working directory\n"
-    printf "  ${EXE_F}ls -al${NC}               ${H2}→${NC} List files\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}file ops:${NC}\n"
-    printf "  ${EXE_F}cp${NC} ${DIM_F}src dst${NC}           ${H2}→${NC} Copy file\n"
-    printf "  ${EXE_F}mv${NC} ${DIM_F}src dst${NC}           ${H2}→${NC} Move/rename file\n"
-    printf "  ${EXE_F}rm${NC} ${DIM_F}file${NC}              ${H2}→${NC} Remove file\n"
-    printf "  ${EXE_F}mkdir${NC} ${DIM_F}dir${NC}            ${H2}→${NC} Make directory\n"
-    printf "  ${EXE_F}touch${NC} ${DIM_F}file${NC}           ${H2}→${NC} Create empty file\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}search:${NC}\n"
-    printf "  ${EXE_F}grep${NC} ${DIM_F}PATTERN file${NC}    ${H2}→${NC} Search in file\n"
-    printf "  ${EXE_F}tail -f${NC} ${DIM_F}file${NC}         ${H2}→${NC} Follow file changes\n"
-    printf "  ${EXE_F}find . -name${NC} ${DIM_F}'*.sh'${NC}  ${H2}→${NC} Find files\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}process:${NC}\n"
-    printf "  ${EXE_F}ps aux${NC}               ${H2}→${NC} List processes (ps -a | grep firefox)\n"
-    printf "  ${EXE_F}top${NC}                  ${H2}→${NC} Interactive process viewer\n"
-    printf "  ${EXE_F}kill${NC} ${DIM_F}PID${NC}             ${H2}→${NC} Kill process\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}history & jobs:${NC}\n"
-    printf "  ${EXE_F}history${NC}              ${H2}→${NC} Show command history\n"
-    printf "  ${EXE_F}!!${NC}                   ${H2}→${NC} Repeat last command\n"
-    printf "  ${EXE_F}!n${NC}                   ${H2}→${NC} Repeat command n\n"
-    printf "  ${EXE_F}jobs${NC}                 ${H2}→${NC} List background jobs\n"
-    printf "  ${EXE_F}fg/bg${NC}                ${H2}→${NC} Foreground/background job\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}shortcuts:${NC}\n"
-    printf "  ${EXE_F}Ctrl+a${NC}               ${H2}→${NC} Start of line\n"
-    printf "  ${EXE_F}Ctrl+e${NC}               ${H2}→${NC} End of line\n"
-    printf "  ${EXE_F}Ctrl+r${NC}               ${H2}→${NC} Search history (fuzzy)\n"
-    printf "  ${EXE_F}Ctrl+t${NC}               ${H2}→${NC} Pick files to insert (fuzzy)\n"
-    printf "  ${EXE_F}Alt+c${NC}                ${H2}→${NC} Pick a folder to go to (fuzzy)\n"
-    printf "  ${EXE_F}Ctrl+c${NC}               ${H2}→${NC} Cancel command\n"
-    printf "  ${EXE_F}Ctrl+d${NC}               ${H2}→${NC} Logout/EOF\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}scripting:${NC}\n"
-    printf "  ${EXE_F}echo \"${NC}${ARGS_F}text${NC}${EXE_F}\"${NC}          ${H2}→${NC} Print text\n"
-    printf "  ${ARGS_F}VAR${NC}${EXE_F}=${NC}${ARGS_F}value${NC}            ${H2}→${NC} Set variable\n"
-    printf "  ${EXE_F}\$${NC}${ARGS_F}VAR${NC}                 ${H2}→${NC} Use variable\n"
-    printf "  ${EXE_F}for i in *; do ... done${NC}\n"
-    printf "  ${EXE_F}if ...; then ...; fi${NC}\n"
-    printf "  ${EXE_F}function${NC} ${ARGS_F}fname${NC}${EXE_F}() { ... }${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}other:${NC}\n"
-    printf "  ${EXE_F}ping${NC} ${ARGS_F}8.8.8.8${NC}         ${H2}→${NC} Check connectivity/Network troubleshooting 101\n"
-    printf "  ${EXE_F}curl -O${NC} ${ARGS_F}http://example.com/file.txt${NC}\n"
-    printf "                       ${H2}→${NC} Grab data/ Downloads without a browser\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}bash cheatsheet${NC}"
+        _tt_section "navigation:" <<'EOF'
+cd ‹dir› → change directory
+cd - → previous directory
+pwd → print working directory
+ls -al → list files, hidden too
+pushd ‹dir›  popd → go there, then back
+(cd ‹dir› && ‹cmd›) → run there, stay here
+EOF
+        _tt_section "file ops:" <<'EOF'
+cp ‹src dst›  cp -r ‹dir dst› → copy a file, a folder
+mv ‹src dst› → move or rename
+mv report.{txt,md} → change the extension
+rm ‹file› → remove file
+mkdir -p ‹a/b/c› → make folders
+touch ‹file› → create empty file
+ln -s ‹target link› → symlink
+chmod +x ‹file› → make executable
+tar czf ‹out.tgz dir› → pack a folder
+tar xzf ‹out.tgz› → unpack, tzf only lists
+EOF
+        _tt_section "search:" <<'EOF'
+grep ‹PATTERN file› → search in file
+grep -rn ‹PATTERN› . → in every file here
+find . -name ‹'*.sh'› → find files
+find . -mtime -1 -type f → changed in the last day
+tail -f ‹file› → follow file changes
+EOF
+        _tt_section "work with text:" <<'EOF'
+sort | uniq -c | sort -rn → count, most common first
+cut -d, -f2 → 2nd, split at commas
+awk '{print $2}' → 2nd, split at spaces
+sed -n '10,20p' ‹file› → only lines 10 to 20
+wc -l → count lines
+tr '[:upper:]' '[:lower:]'
+→ to lowercase
+column -t → line columns up
+jq -r '.items[].name' → pick fields from json
+EOF
+        _tt_section "pipes & redirects:" <<'EOF'
+cmd > ‹file›  cmd >> ‹file› → overwrite, append
+cmd 2> ‹file›  cmd &> ‹file›
+→ errors, everything
+cmd 2>&1 | less → errors too
+cmd | tee ‹file› → show it and save it
+diff <(‹cmd1›) <(‹cmd2›) → compare two outputs
+cmd1 && cmd2  cmd1 || cmd2
+→ if ok, if it failed
+xargs -n1 -P4 ‹cmd› → once per item, 4 at a time
+EOF
+        _tt_section "process:" <<'EOF'
+ps aux → list processes
+top → interactive process viewer
+kill ‹PID›  kill -9 ‹PID› → ask it to stop, force it
+pkill -f ‹text› → kill by command line
+watch -n 2 ‹cmd› → rerun every 2 seconds
+time ‹cmd› → how long it takes
+nohup ‹cmd› & → keep running after logout
+EOF
+        _tt_section "history & jobs:" <<'EOF'
+history → show command history
+!!  !n → last command, command n
+!$ → last argument of the last command
+cmd &  jobs → run in the background, list them
+Ctrl+z, then bg or fg
+→ pause, then go on
+EOF
+        _tt_section "shortcuts (vi mode):" <<'EOF'
+Esc, then 0 or $ → start or end of line
+Esc, then v → edit the command in vim
+Esc, then k or j → older, newer command
+Ctrl+w  Ctrl+u → delete a word, the whole line
+Ctrl+r → search history (fuzzy)
+Ctrl+t → pick files to insert (fuzzy)
+Alt+c → pick a folder to go to (fuzzy)
+Ctrl+c → cancel command
+Ctrl+d → end of input
+EOF
+        _tt_section "scripting:" <<'EOF'
+set -euo pipefail → stop at errors
+for f in *.txt; do ...; done
+→ loop over files
+while IFS= read -r line; do ...; done < ‹file›
+→ loop over lines
+if [[ -f ‹file› ]]; then ...; fi
+→ or -d folder, -z empty
+fname() { local x="$1"; ... }
+→ function
+trap ‹cleanup› EXIT → always run at the end
+$?  $#  "$@" → exit code, arg count, all args
+arr=(a b); "${arr[@]}"
+→ array, all of its items
+bash -x ‹script› → show each line as it runs
+EOF
+        _tt_section "variables:" <<'EOF'
+VAR=‹value›  "$VAR" → set, use with quotes
+$(‹cmd›)  $((a + 1)) → output of a command, math
+export VAR=‹value› → for programs you start too
+${v:-x}  ${v:?msg} → x if empty, stop if empty
+${f%.txt}  ${f##*/} → cut the ending, the folders
+${v/old/new}  ${#v} → replace, length
+EOF
+        _tt_section "other:" <<'EOF'
+ping ‹8.8.8.8› → check the network
+curl -O ‹url› → download a file
+curl -I ‹url› → only the headers
+curl -fsSL ‹url› | jq → get json, readable
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"a": 1}' ‹url›
+→ send json
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Django cheatsheet
 function djtt() {
-    printf "${HDR_F}django cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}project:${NC}\n"
-    printf "  ${EXE_F}django-admin startproject${NC} ${ARGS_F}myproj${NC}   ${H2}→${NC} New project\n"
-    printf "  ${EXE_F}python manage.py startapp${NC} ${ARGS_F}myapp${NC}    ${H2}→${NC} New app\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}run & shell:${NC}\n"
-    printf "  ${EXE_F}python manage.py runserver${NC}         ${H2}→${NC} Start dev server\n"
-    printf "  ${EXE_F}python manage.py shell${NC}             ${H2}→${NC} Django shell\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}migrations:${NC}\n"
-    printf "  ${EXE_F}python manage.py makemigrations${NC}    ${H2}→${NC} Create migrations\n"
-    printf "  ${EXE_F}python manage.py migrate${NC}           ${H2}→${NC} Apply migrations\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}superuser & admin:${NC}\n"
-    printf "  ${EXE_F}python manage.py createsuperuser${NC}   ${H2}→${NC} Create admin user\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}testing:${NC}\n"
-    printf "  ${EXE_F}python manage.py test${NC}              ${H2}→${NC} Run tests\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}other:${NC}\n"
-    printf "  ${EXE_F}python manage.py showmigrations${NC}    ${H2}→${NC} List migrations\n"
-    printf "  ${EXE_F}python manage.py collectstatic${NC}     ${H2}→${NC} Collect static files\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}django cheatsheet${NC}"
+        _tt_section "project:" <<'EOF'
+django-admin startproject ‹myproj› .
+→ new project, here
+python manage.py startapp ‹myapp› → new app
+python manage.py runserver → start dev server
+python manage.py shell → django shell
+python manage.py dbshell → sql shell
+EOF
+        _tt_section "migrations:" <<'EOF'
+python manage.py makemigrations → create migrations
+python manage.py migrate → apply migrations
+python manage.py showmigrations → list migrations
+python manage.py sqlmigrate ‹myapp 0002›
+→ its SQL
+python manage.py migrate ‹myapp 0001›
+→ back to 0001
+python manage.py makemigrations --merge
+→ fix a conflict
+python manage.py makemigrations --check
+→ any missing?
+EOF
+        _tt_section "superuser & admin:" <<'EOF'
+python manage.py createsuperuser → create admin user
+python manage.py changepassword ‹user›
+→ new password
+EOF
+        _tt_section "testing:" <<'EOF'
+python manage.py test → run tests
+python manage.py test ‹myapp.tests.MyTest›
+→ only one
+python manage.py test --keepdb --parallel
+→ faster
+with self.assertNumQueries(2): → catch extra queries
+EOF
+        _tt_section "other:" <<'EOF'
+python manage.py collectstatic → collect static files
+python manage.py check --deploy → before going live
+python manage.py dumpdata ‹myapp› > ‹a.json› → export
+python manage.py loaddata ‹a.json› → import
+EOF
+        _tt_section "find rows (Book.objects...):" <<'EOF'
+.filter(title__icontains="x", year__gte=2020) → and
+.filter(Q(a=1) | Q(b=2))  .exclude(a=1) → or, not
+.filter(author__name="Ann") → through a relation
+.get(pk=1) → exactly one, or an error
+.first()  .exists()  .count() → one, any, how many
+.order_by("-year")[:10] → newest 10
+.values_list("id", flat=True) → only the ids
+.annotate(n=Count("tags")) → count per row
+.aggregate(Avg("price")) → one result for all
+EOF
+        _tt_section "save & change:" <<'EOF'
+.create(title="x")  book.save() → insert, insert or update
+.get_or_create(isbn=1, defaults={...}) → find or add
+.update_or_create(isbn=1, defaults={...}) → change or add
+.filter(...).update(n=F("n") + 1) → in one query, no race
+.bulk_create(books) → many at once, skips save()
+with transaction.atomic(): → all or nothing
+transaction.on_commit(‹func›) → after it is really saved
+.select_for_update() → lock rows, in atomic()
+EOF
+        _tt_section "too many queries?" <<'EOF'
+.select_related("author") → join one: ForeignKey
+.prefetch_related("tags") → load many: reverse, m2m
+.only("id", "title") → fewer columns
+.iterator() → big results, less memory
+print(qs.query)  qs.explain()
+→ the SQL, its plan
+EOF
+        _tt_section "models:" <<'EOF'
+ForeignKey(‹Author›, on_delete=models.CASCADE,
+  related_name="books") → author.books.all()
+on_delete=models.PROTECT → refuse to delete
+null=True  blank=True → database, forms
+models.TextChoices → fixed options
+UniqueConstraint(fields=["a", "b"], name="ab")
+→ rule
+Index(fields=["a", "-b"]) → in Meta.indexes
+EOF
+        _tt_section "urls & views:" <<'EOF'
+path("books/<int:pk>/", ‹view›, name="book")
+→ a url
+reverse("book", args=[1]) → its url, in python
+{% url "book" book.pk %} → its url, in a template
+get_object_or_404(‹Book›, pk=pk)
+→ or a 404 page
+@login_required → only when logged in
+{% csrf_token %} → in every post form
+{{ text }} → escaped, unless |safe
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Git cheatsheet
 function gtt() {
-    printf "${HDR_F}git cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    local entry column=0 _tt_pad=0
-    printf '%s\n' "${SUB_F}shell shortcuts:${NC}"
-    for entry in "gs|status" "ga|add" "gu|add changed files" "gc|commit -a -m" \
-        "gb|recent branches" "gbr|branches and tracking" "gbd|delete a branch" "gf|fetch" \
-        "gl|last commit" "gcl|last commit and its files" "gll|commit graph" "gss|stash" \
-        "gspop|stash pop" "gconflicts|files in conflict" "grr|hard reset" "gclean|delete untracked files"; do
-        _tt_cell "$column" "${entry%%|*}" "${entry#*|}"
-        column=$(( 1 - column ))
-    done
-    (( column )) && printf '\n'
-    column=0
-    printf '%s\n' "${SUB_F}git aliases, such as git s:${NC}"
-    for entry in "s|status -s" "st|status" "a|add" "ap|add -p" \
-        "co|checkout" "cob|checkout -b" "cobf|checkout -B, resets branch" "b|recent branches" "br|branch -vv" \
-        "c|commit --verbose" "ca|commit -a" "cm|commit -m" "cam|commit -a -m" \
-        "m|commit --amend" "l|log -1" "ll|commit graph" "la|list all aliases" \
-        "d|diff" "ds|diff --stat" "dc|diff --cached" "undo|undo last commit, keep it"; do
-        _tt_cell "$column" "${entry%%|*}" "${entry#*|}"
-        column=$(( 1 - column ))
-    done
-    (( column )) && printf '\n'
-    printf "%s\n" "$br"
-    printf "${SUB_F}git workflows${NC}\n"
-    printf "  ${EXE_F}git revert${NC} ${ARGS_F}commit${NC}                                   ${H2}→${NC} undo commit (creates new commit)\n"
-    printf "  ${EXE_F}git reset --soft HEAD~1${NC}                             ${H2}→${NC} undo last commit (keep changes)\n"
-    printf "  ${EXE_F}git reset --hard HEAD~1${NC}                             ${H2}→${NC} undo last commit (discards ALL uncommitted changes)\n"
-    printf "  ${EXE_F}git rebase main${NC}                                     ${H2}→${NC} common rebase on feature\n"
-    printf "  ${EXE_F}git push --force-with-lease origin${NC} ${ARGS_F}some-feature-branch${NC}   ${H2}(after fixing conflicts from above)${NC}\n"
-    printf "  ${EXE_F}git stash push -m \"${NC}${ARGS_F}message${NC}${EXE_F}\"${NC}                         ${H2}→${NC} stash with name/message\n"
-    printf "  ${EXE_F}git stash apply stash@{${NC}${ARGS_F}index${NC}${EXE_F}}${NC}                       ${H2}→${NC} apply stash\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}git functions:${NC}      \n"
-    printf "  ${EXE_F}gpull${NC}                ${H2}→${NC} Pull the current branch from origin, with rebase\n"
-    printf "  ${EXE_F}gpush${NC}                ${H2}→${NC} Push the current branch and set its upstream\n"
-    printf "  ${EXE_F}gco${NC}                  ${H2}→${NC} Switch to a branch, or pick one from a menu\n"
-    printf "  ${EXE_F}gcob${NC}                 ${H2}→${NC} Switch to a branch, creating it if needed\n"
-    printf "  ${EXE_F}greset${NC}               ${H2}→${NC} Discard all uncommitted changes\n"
-    printf "  ${EXE_F}gclean${NC}               ${H2}→${NC} Delete untracked files (not a reset)\n"
-    printf "  ${EXE_F}gclone${NC}               ${H2}→${NC} Clone a repo\n"
-    printf "  ${EXE_F}grn${NC} ${ARGS_F}old new${NC}          ${H2}→${NC} Rename git branch\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}ghcli run:${NC}\n"
-    printf "  ${EXE_F}gh run list${NC}          ${H2}→${NC} List recent workflow runs\n"
-    printf "  ${EXE_F}gh run cancel${NC} ${ARGS_F}id${NC}     ${H2}→${NC} Cancel a workflow run\n"
-    printf "  ${EXE_F}gh run list --json databaseId -q '.[].databaseId' | xargs -d '\\\\n' -n1 gh run cancel${NC}\n"
-    printf "                       ${H2}→${NC} Cancel every run in that list\n"
-    printf "  ${EXE_F}gh run delete${NC} ${ARGS_F}id${NC}     ${H2}→${NC} Delete a workflow run\n"
-    printf "  ${EXE_F}gh run rerun${NC} ${ARGS_F}id${NC}      ${H2}→${NC} Rerun a workflow run\n"
-    printf "  ${EXE_F}gh run view${NC} ${ARGS_F}id${NC}       ${H2}→${NC} View a workflow run\n"
-    printf "  ${EXE_F}gh run watch${NC} ${ARGS_F}id${NC}      ${H2}→${NC} Watch a workflow run until it completes\n"
-    printf "%s\n" "$br"
-    printf "See also: ${EXE_F}gref${NC} (how git works), ${EXE_F}gttt${NC} (git aliases)\n"
-    printf "%s\n" "$br"
+    {
+        printf "${HDR_F}git cheatsheet${NC}\n"
+        printf "%s\n" "$br"
+        local entry
+        printf '%s\n' "${SUB_F}shell shortcuts:${NC}"
+        for entry in "gs|status" "ga|add" "gu|add changed files" "gc|commit -a -m" \
+            "gb|recent branches" "gbr|branches and tracking" "gbd|delete a branch" "gf|fetch" \
+            "gl|last commit" "gcl|last commit and its files" "gll|commit graph" "gss|stash" \
+            "gspop|stash pop" "gconflicts|files in conflict" "grr|hard reset" "gclean|delete untracked files"; do
+            _tt_cell "${entry%%|*}" "${entry#*|}"
+        done
+        printf '%s\n' "$br" "${SUB_F}git aliases, such as git s:${NC}"
+        for entry in "s|status -s" "st|status" "a|add" "ap|add -p" \
+            "co|checkout" "cob|checkout -b" "cobf|checkout -B, resets branch" "b|recent branches" "br|branch -vv" \
+            "c|commit --verbose" "ca|commit -a" "cm|commit -m" "cam|commit -a -m" \
+            "m|commit --amend" "l|log -1" "ll|commit graph" "la|list all aliases" \
+            "d|diff" "ds|diff --stat" "dc|diff --cached" "undo|undo last commit, keep it"; do
+            _tt_cell "${entry%%|*}" "${entry#*|}"
+        done
+        _tt_section "undo:" <<'EOF'
+git restore ‹file› → discard changes
+git restore --staged ‹file› → unstage it
+git restore --source=main ‹file›
+→ take it from main
+git revert ‹commit› → undo with a new commit
+git reset --soft HEAD~1 → keep its changes
+git reset --hard HEAD~1
+→ undo last commit (discards ALL uncommitted changes)
+git commit --amend --no-edit
+→ add to the last commit
+EOF
+        _tt_section "rescue:" <<'EOF'
+git reflog → every place HEAD has been
+git reset --hard HEAD@{1}
+→ back to before the last move
+git branch ‹name commit›
+→ bring back a deleted branch
+git merge --abort → or rebase --abort
+git fsck --lost-found
+→ last resort, finds loose commits
+EOF
+        _tt_section "rebase & merge:" <<'EOF'
+git rebase main → common rebase on feature
+git push --force-with-lease origin ‹feature-branch›
+→ after fixing conflicts from above
+git rebase -i HEAD~3 → reorder, squash, edit
+git commit --fixup ‹commit›
+→ a fix for an older commit
+git rebase -i --autosquash main
+→ folds the fixes in
+git rebase --onto main ‹old branch›
+→ move to a new base
+git checkout --ours ‹file› → in a rebase, ours is main
+git cherry-pick ‹commit› → copy one commit here
+EOF
+        _tt_section "stash:" <<'EOF'
+git stash push -m "‹message›"
+→ stash with name/message
+git stash push -u ‹file› → one file, even a new one
+git stash show -p stash@{‹index›}
+→ look inside
+git stash apply stash@{‹index›}
+→ apply stash
+EOF
+        _tt_section "look into the past:" <<'EOF'
+git log -p ‹file› → each change to a file
+git log -S ‹'text'› → added or removed text
+git log main..HEAD → commits main does not have
+git diff main...HEAD → what this branch changed
+git blame -L 10,20 ‹file› → who wrote these lines
+git show ‹commit:file› → a file as it was
+git shortlog -sn → commits per person
+EOF
+        _tt_section "find the commit that broke it:" <<'EOF'
+git bisect start → begin
+git bisect bad → the current one is broken
+git bisect good ‹commit› → this one worked
+git bisect run ‹cmd› → test each one for you
+git bisect reset → done, go back
+EOF
+        _tt_section "branches, tags & files:" <<'EOF'
+git branch --merged main → safe to delete
+git push origin --delete ‹branch›
+→ delete it on GitHub
+git worktree add ‹../dir branch›
+→ 2 branches at once
+git tag -a v1.0 -m "‹message›"
+→ tag, then push --tags
+git rm --cached ‹file› → untrack, keep the file
+git check-ignore -v ‹file› → which rule ignores it
+git clean -nd → what gclean would delete
+EOF
+        _tt_section "git functions:" <<'EOF'
+gpull → pull this branch from origin, with rebase
+gpush → push this branch and set its upstream
+gpushf  gpf → force push after a rebase, not main
+gco → switch branch, or pick from a menu
+gcob → switch branch, create if needed
+greset → discard all uncommitted changes
+gclean → delete untracked files (not a reset)
+gclone → clone a repo
+grn ‹old new›
+→ rename git branch
+EOF
+        _tt_section "pull requests (gh):" <<'EOF'
+gh pr create --fill → open one from your commits
+gh pr checkout ‹number› → try one out
+gh pr view --web → open it in the browser
+gh pr checks --watch → follow the checks
+gh pr diff ‹number› → see the changes
+gh pr merge --squash → merge as one commit
+EOF
+        _tt_section "ghcli run:" <<'EOF'
+gh run list → list recent workflow runs
+gh run view ‹id› --log-failed
+→ why it failed
+gh run watch ‹id› → watch a run until it ends
+gh run rerun ‹id› --failed → rerun only what failed
+gh run cancel ‹id› → cancel a run
+gh run delete ‹id› → delete a run
+EOF
+        _tt_section "cancel every recent run:" <<'EOF'
+gh run list --json databaseId -q '.[].databaseId' | xargs -d '\n' -n1 gh run cancel
+EOF
+        printf '%s\n' "$br"
+        printf 'See also: %s (how git works), %s (git aliases)\n' "${EXE_F}gref${NC}" "${EXE_F}gttt${NC}"
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Git cheatsheet ref
 function gref() {
-    # TODO: reformat header/sub
-    printf "${HDR_F}git cheatsheet ref${NC}\n"
-    printf "${SUB_F}gref:${NC}\n"
-    printf "  ${KEY_F}git${NC}${H2}:${NC} think of git as a db, commit is a record\n"
-    printf "    ${H2}:${NC} git is a vcs tool, Github is a cloud-based platform that hosts git repos\n"
-    printf "  ${KEY_F}commit${NC}${H2}:${NC} a snapshot of the entire state, not just changes\n"
-    printf "    ${H2}:${NC} a pointer to that complete snapshot\n"
-    printf "    ${H2}:${NC} metadata: who created it, when it was committed, commit message\n"
-    printf "    ${H2}:${NC} a pointer to the parent commit directly before it\n"
-    printf "  ${KEY_F}DAG${NC}${H2}:${NC} D (directed) A (acyclic) G (graph)\n"
-    printf "    ${H2}:${NC} directed: commits point to their parents (backwards in time)\n"
-    printf "    ${H2}:${NC} acyclic: You can't go back to the future; no loops!\n"
-    printf "  ${KEY_F}branches${NC}${H2}:${NC} are just sticky notes; Just a pointer, that's it!\n"
-    printf "    ${H2}:${NC} don't contain commits, they point to them\n"
-    printf "    ${H2}:${NC} new commit? The pointer just moves forward\n"
-    printf "    ${H2}:${NC} 'main' isn't special, it's just another sticky note!\n"
-    printf "  ${KEY_F}HEAD${NC}${H2}:${NC} how does git know where you are?\n"
-    printf "    ${H2}:${NC} is also a pointer, but usually to a branch instead of a commit\n"
-    printf "    ${H2}:${NC} when you are on main >  HEAD -> main -> a1b2c3d\n"
-    printf "      ${H2}:${NC} when you run 'git checkout feature'\n"
-    printf "        ${H2}:${NC} HEAD moves to point at feature branch\n"
-    printf "  ${KEY_F}3 stages${NC}${H2}:${NC} working dir -> staging (index) -> repo (.git)\n"
-    printf "    ${H2}:${NC} git add: moves changes to the stage (the 'loading dock')\n"
-    printf "    ${H2}:${NC} git commit: moves stage to the repo (the 'warehouse')\n"
-    printf "    ${H2}:${NC} git checkout/switch: moves repo to working dir\n"
-    printf "  ${KEY_F}remotes${NC}${H2}:${NC} 'origin' is just a nickname for a URL\n"
-    printf "    ${H2}:${NC} git push: upload your local sticky notes/blobs to the cloud\n"
-    printf "    ${H2}:${NC} git fetch: 'what's new?' (downloads data, doesn't touch your code)\n"
-    printf "    ${H2}:${NC} git pull: fetch + merge, or rebase with pull.rebase on (updates your code immediately)\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}git cheatsheet ref${NC}"
+        _tt_topic "git" "think of git as a db, commit is a record" <<'EOF'
+git is a vcs tool, Github is a cloud-based platform
++ that hosts git repos
+EOF
+        _tt_topic "commit" "a snapshot of the entire state" <<'EOF'
+not just the changes
+a pointer to that complete snapshot
+metadata: who, when, and the commit message
+a pointer to the parent commit directly before it
+its hash covers all of that, so "changing" a commit
++ really makes a new one
+EOF
+        _tt_topic "DAG" "D (directed) A (acyclic) G (graph)" <<'EOF'
+directed: commits point to their parents
++ (backwards in time)
+acyclic: You can't go back to the future; no loops!
+EOF
+        _tt_topic "branches" "just sticky notes, just a pointer!" <<'EOF'
+don't contain commits, they point to them
+new commit? The pointer just moves forward
+'main' isn't special, just another sticky note!
+EOF
+        _tt_topic "HEAD" "how does git know where you are?" <<'EOF'
+also a pointer, usually to a branch, not a commit
+when you are on main >  HEAD -> main -> a1b2c3d
+  when you run 'git checkout feature'
+    HEAD moves to point at feature branch
+detached HEAD: points right at a commit, no branch
+  new commits there get lost, unless you run
+  + 'git switch -c name'
+EOF
+        _tt_topic "3 stages" "working dir -> stage (index) -> repo" <<'EOF'
+git add: moves changes to stage ('loading dock')
+git commit: moves stage to the repo ('warehouse')
+git checkout/switch: moves repo to working dir
+EOF
+        _tt_topic "remotes" "'origin' is just a nickname for a URL" <<'EOF'
+git push: upload your local sticky notes/blobs
+git fetch: 'what's new?' (downloads data,
++ doesn't touch your code)
+git pull: fetch + merge (updates your code
++ immediately), or rebase with pull.rebase on
+origin/main: where main was at the last fetch
+EOF
+        _tt_topic "merge or rebase" "two ways to combine branches" <<'EOF'
+merge: keeps history as it was, adds a merge commit
+rebase: copies your commits on top, in one line
+fast-forward: nothing to combine, the pointer moves
+never rebase commits that others already build on
+EOF
+        _tt_topic "reset" "moves your branch to another commit" <<'EOF'
+--soft: only the pointer, changes stay staged
+--mixed: also empties the stage (the default)
+--hard: also overwrites files, changes are gone
+EOF
+        _tt_topic "conflicts" "both sides changed the same lines" <<'EOF'
+'<<<<<<<' the branch you are on (HEAD)
+'=======' below this, the commits coming in
+'>>>>>>>' in a rebase, "yours" is what comes in
+fix the file, git add it, then --continue
+EOF
+        _tt_topic "nothing is lost, almost" "committed work is hard to lose" <<'EOF'
+git reflog: where HEAD was, about 90 days back
+never committed? then git can't bring it back
+EOF
+        _tt_topic "revisions" "ways to name a commit" <<'EOF'
+HEAD~2: two back   HEAD^2: 2nd parent of a merge
+main..x: in x, not in main
+main...x: since they split (for git diff)
+main@{yesterday}: where your main was
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Git cheatsheet expanded
 function gttt() {
-    printf "${HDR_F}Git Aliases (Active)${NC}\n"
-    printf "%s\n" "$br"
-    alias | awk -v key_f="${EXE_F}" -v h2="${H2}" -v nc="${NC}" '
     {
-        sub(/^alias (-- )?/, "")
-        split_at = index($0, "=")
-        name = substr($0, 1, split_at - 1)
-        runs = substr($0, split_at + 1)
-        gsub(/^\047|\047$/, "", runs)
-        if (runs ~ /^git /) printf "  %s%-20s%s %s→%s %s\n", key_f, name, nc, h2, nc, runs
-    }'
-    printf "%s\n" "$br"
+        printf "${HDR_F}Git Aliases (Active)${NC}\n"
+        printf "%s\n" "$br"
+        printf "${SUB_F}aliases:${NC}\n"
+        alias | awk -v key_f="${EXE_F}" -v h2="${H2}" -v nc="${NC}" '
+        {
+            sub(/^alias (-- )?/, "")
+            split_at = index($0, "=")
+            name = substr($0, 1, split_at - 1)
+            runs = substr($0, split_at + 1)
+            gsub(/^\047|\047$/, "", runs)
+            if (runs ~ /^git /) printf "  %s%s%s  %s→%s %s\n", key_f, name, nc, h2, nc, runs
+        }'
+        printf "%s\n" "$br"
+    } | _tt_columns
 }
 
 # SSH cheatsheet
 function sshtt() {
-    printf "${HDR_F}ssh cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}common commands:${NC}\n"
-    printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}                                 ${H2}→${NC} Connect to remote server\n"
-    printf "  ${EXE_F}scp${NC} ${ARGS_F}file.txt user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F}:~/${NC}                     ${H2}→${NC} Copy local file to remote server\n"
-    printf "  ${EXE_F}scp${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost:${ARGS_F}~/file.txt .${NC}                    ${H2}→${NC} Copy file from a remote server to local\n"
-    printf "  ${EXE_F}scp -r${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F}:${NC}${ARGS_F}/home /home${NC}                  ${H2}→${NC} Recursively copy /home from remote host to local server\n"
-    printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${KEY_F}@${NC}${ARGS_F}remotehost${NC}${KEY_F} \"cat ${NC}${ARGS_F}/tmp/remotefile${NC}${EXE_F}\" | diff - ${NC}${ARGS_F}/tmp/localfile${NC}\n"
-    printf "                                                      ${H2}→${NC} Compare a file on remote server with local host \n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}other:${NC}\n"
-    printf "  ${EXE_F}cat ~/.ssh/id_ed25519.pub | ssh${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${EXE_F}\"cat >> ~/.ssh/authorized_keys\"${NC}\n"
-    printf "                                                      ${H2}→${NC} Same as ssh-copy-id, for when it is not available\n"
-    printf "  ${EXE_F}ssh-copy-id -i ~/.ssh/id_ed25519.pub${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}  ${H2}→${NC} Set up login without a password\n"
-    printf "  ${EXE_F}ssh -D 9999${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC}                         ${H2}→${NC} SOCKS proxy on port 9999, for browsing through the server\n"
-    printf "  ${EXE_F}ssh${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${EXE_F}\"${NC}${ARGS_F}some_command${NC}${EXE_F}\"${NC}                  ${H2}→${NC} Run a single command\n"
-    printf "  ${EXE_F}ssh -X${NC} ${ARGS_F}user${NC}${EXE_F}@${NC}${ARGS_F}remotehost${NC} ${ARGS_F}some_app${NC}                     ${H2}→${NC} Run a graphical app from the server\n"
-    printf "  ${EXE_F}ssh-ls${NC}                                              ${H2}→${NC} List the servers in ~/.ssh/config\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}ssh cheatsheet${NC}"
+        _tt_section "connect:" <<'EOF'
+ssh ‹user@host› → connect to a remote server
+ssh -p 2222 ‹user@host› → another port
+ssh ‹user@host› "‹some_command›"
+→ run a single command
+ssh -t ‹user@host› "sudo ‹cmd›"
+→ one that asks questions
+ssh -J ‹jump host› → through another server
+ssh -X ‹user@host some_app›
+→ a graphical app
+ssh-ls → servers in ~/.ssh/config
+EOF
+        _tt_section "copy files:" <<'EOF'
+scp ‹file.txt user@host›:~/ → to the server
+scp ‹user@host›:~/‹file.txt› . → from the server
+scp -r ‹user@host›:‹/home /home› → a whole folder
+rsync -avz ‹dir/ user@host:dir/› → only what changed
+rsync -avzn --delete ‹dir/ host:dir/›
+→ dry run of a mirror
+EOF
+        _tt_section "compare a file with the server's:" <<'EOF'
+ssh ‹user@host› "cat ‹/tmp/remotefile›" | diff - ‹/tmp/localfile›
+EOF
+        _tt_section "keys:" <<'EOF'
+ssh-keygen -t ed25519 -C "‹comment›"
+→ make a key
+ssh-copy-id -i ~/.ssh/id_ed25519.pub ‹user@host›
+→ log in without a password
+ssh-add ‹key›  ssh-add -l → load, list loaded
+ssh-keygen -lf ‹key.pub› → fingerprint
+ssh-keygen -R ‹host› → forget a changed key
+ssh -T git@github.com → test your GitHub key
+EOF
+        _tt_section "same as ssh-copy-id, for when it is not available:" <<'EOF'
+cat ~/.ssh/id_ed25519.pub | ssh ‹user@host› "cat >> ~/.ssh/authorized_keys"
+EOF
+        _tt_section "tunnels (add -N for only the tunnel):" <<'EOF'
+ssh -L 8080:localhost:80 ‹host›
+→ its port 80, as localhost:8080 here
+ssh -L 5432:‹db›:5432 ‹host›
+→ a database only the server can reach
+ssh -R 8080:localhost:3000 ‹host›
+→ your port 3000, as port 8080 there
+ssh -D 9999 ‹host›
+→ browse through the server (SOCKS proxy)
+EOF
+        _tt_section "~/.ssh/config:" <<'EOF'
+Host ‹web› → now "ssh web" works
+HostName ‹203.0.113.5› → address
+User ‹me›  Port ‹2222› → login
+IdentityFile ‹~/.ssh/id_ed25519›
+→ which key
+IdentitiesOnly yes → do not try other keys
+ProxyJump ‹jump› → go through another server
+ServerAliveInterval 60 → stop idle disconnects
+EOF
+        _tt_section "when it does not work:" <<'EOF'
+ssh -v ‹host› → what it tries, -vvv: more
+ssh -G ‹host› → settings it ends up with
+Enter, then ~. → close a frozen session
+chmod 700 ~/.ssh; chmod 600 ~/.ssh/‹key›
+→ "permissions are too open"
+Permission denied (publickey)
+→ wrong key or user
+Connection refused → no ssh there, or wrong port
+Connection timed out
+→ firewall, vpn or address
+sudo sshd -t → on the server: check its config
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
+}
+
+# SQL cheatsheet, for PostgreSQL. t and u are tables, a and b are columns
+function sqltt() {
+    {
+        printf '%s\n' "${HDR_F}sql cheatsheet (postgres)${NC}"
+        _tt_section "psql:" <<'EOF'
+psql -h host -U user db → connect
+\l  \c db → databases, switch to one
+\dt  \d t → tables, describe one
+\x auto → tall output for wide rows
+\timing → show query times
+\e → edit in your editor
+\i file.sql → run a file
+\copy t to 'f.csv' csv → export (from: import)
+\watch 5 → rerun every 5s
+EOF
+        _tt_section "select:" <<'EOF'
+select a, b from t where a > 5 → filter rows
+select distinct a from t → no repeats
+order by a desc nulls last → sort
+limit 20 offset 40 → rows 41-60
+where a in (1, 2) → one of these
+where a between 1 and 9 → 1 and 9 included
+where b ilike '%word%' → ignores case
+where a is null → never "= null"
+where a is distinct from 5 → not 5, or null
+coalesce(a, 0) → 0 when null
+b / nullif(a, 0) → no divide by 0
+case when a > 5 then 1 else 0 end → if / else
+a::numeric / b → else 1 / 2 is 0
+EOF
+        _tt_section "the order it runs in:" <<'EOF'
+1. from, join, where → can't use select's names
+2. group by, having → having filters groups
+3. select, distinct → and window functions
+4. order by, limit → can use select's names
+EOF
+        _tt_section "joins:" <<'EOF'
+t join u on u.t_id = t.id → only matches
+t left join u on ... → all of t
+t full join u on ... → all of both
+where exists (select 1 from u where ...)
+→ has a match, no repeats
+where not exists (...) → safer than "not in"
+cross join lateral (... limit 3) → top 3 per t
+where u.a = 5 → undoes a left join
+EOF
+        _tt_section "grouping:" <<'EOF'
+count(*)  count(a) → rows, rows with an a
+count(distinct a) → different values
+group by a having count(*) > 1 → find duplicates
+count(*) filter (where a > 5) → count some of the rows
+string_agg(b, ', ' order by b) → join text
+array_agg(a order by a) → into an array
+group by rollup (a, b) → adds subtotals
+EOF
+        _tt_section "window functions:" <<'EOF'
+row_number() over (partition by a order by b)
+→ number rows per a
+rank()  dense_rank() → with ties
+lag(a)  lead(a) → previous, next row
+sum(a) over (order by b) → running total
+a * 100.0 / sum(a) over () → percent of the total
+avg(a) over (order by b rows 6 preceding)
+→ average of the last 7
+select distinct on (a) * from t order by a, b desc
+→ latest row per a
+EOF
+        _tt_section "with (CTEs):" <<'EOF'
+with x as (select ...) select ... → name a step
+with x as materialized (...) → run it once
+with recursive x as (... union all ...) → trees
+with x as (delete ... returning *) insert ...
+→ move rows
+EOF
+        _tt_section "change data:" <<'EOF'
+insert into t (a, b) values (1, 'x') returning id
+→ add, get the id
+on conflict (a) do update set b = excluded.b
+→ upsert, needs a unique index on a
+on conflict do nothing → skip what exists
+update t set a = u.a from u where u.t_id = t.id
+→ from another table
+delete from t using u where ... → same, for delete
+begin; ... commit; → or rollback; to undo
+truncate t → empty it, locks it
+EOF
+        _tt_section "tables:" <<'EOF'
+id bigint generated always as identity primary key
+t_id bigint not null references t (id)
+→ foreign key, add its index yourself
+on delete cascade → children go too
+check (a > 0)  unique (a, b) → rules
+alter table t add column c int not null default 0
+→ fast, does not rewrite the table
+alter column c type bigint → slow, locks it
+text  numeric(12,2)  timestamptz  jsonb
+→ good default types
+EOF
+        _tt_section "dates:" <<'EOF'
+now() - interval '7 days' → a week ago
+date_trunc('month', ts) → start of the month
+extract(epoch from ts2 - ts1) → seconds between
+ts at time zone 'America/New_York' → local time
+ts >= '2026-01-01' and ts < '2026-02-01'
+→ all of January
+generate_series(d1, d2, interval '1 day')
+→ a row per day
+EOF
+        _tt_section "json & arrays:" <<'EOF'
+data->>'key'  data->'key' → as text, as json
+data #>> '{a,b}' → nested, as text
+data @> '{"a": 1}' → contains
+jsonb_set(data, '{a}', '2') → change one key
+jsonb_agg(to_jsonb(t)) → rows to json
+jsonb_array_elements(data) → json to rows
+a = any(array[1, 2]) → is in the array
+unnest(array[1, 2]) → array to rows
+EOF
+        _tt_section "indexes:" <<'EOF'
+create index concurrently on t (a, b)
+→ writes keep working, not inside begin
+(a, b) → helps a, or a and b, not b
+(a) where b is null → only some rows
+(lower(b)) → for where lower(b) = 'x'
+(a) include (b) → no need to read t
+using gin (data) → for jsonb and arrays
+using gin (b gin_trgm_ops) → ilike (pg_trgm)
+EOF
+        _tt_section "slow queries:" <<'EOF'
+explain (analyze, buffers) select ...
+→ runs it, shows the real plan
+rows far from actual → analyze t
+many Rows Removed → try an index
+external merge → raise work_mem
+many loops → check the row guesses
+where date(ts) = '2026-01-01'
+→ can't use an index on ts
+where (a, id) > (5, 10) order by a, id limit 20
+→ next page, beats a big offset
+EOF
+        _tt_section "locks & transactions:" <<'EOF'
+select ... for update → lock the rows
+limit 1 for update skip locked → job queue
+set lock_timeout = '2s' → before alter table
+add constraint c check (a > 0) not valid
+→ then validate constraint c, for less locking
+begin isolation level repeatable read
+→ one steady view of the data
+begin isolation level serializable
+→ safest, retry on error 40001
+pg_advisory_xact_lock(1) → your own lock
+EOF
+        _tt_section "what is going on:" <<'EOF'
+select pid, state, query from pg_stat_activity
+→ running now
+pg_blocking_pids(pid) → who blocks it
+pg_cancel_backend(pid) → stop the query
+pg_terminate_backend(pid) → close the connection
+pg_size_pretty(pg_total_relation_size('t'))
+→ size, with indexes
+pg_stat_user_indexes where idx_scan = 0
+→ unused indexes
+pg_stat_user_tables: n_dead_tup → need vacuum
+pg_stat_statements: total_exec_time
+→ slowest overall, needs the extension
+EOF
+        _tt_section "backup:" <<'EOF'
+pg_dump -Fc db > db.dump → back up a database
+pg_restore -d newdb db.dump → restore it
+pg_dump -s db → only the structure
+pg_dump -t t db → only one table
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Make cheatsheet
 function makett() {
-    printf "${HDR_F}makefile cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}common targets:${NC}\n"
-    printf "  ${EXE_F}make${NC}                ${H2}→${NC} Run default target\n"
-    printf "  ${EXE_F}make${NC} ${ARGS_F}target${NC}         ${H2}→${NC} Run specific target\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}variables:${NC}\n"
-    printf "  ${ARGS_F}VAR${NC} ${KEY_F}=${NC} ${ARGS_F}value${NC}         ${H2}→${NC} Set variable, worked out each time it is used\n"
-    printf "  ${ARGS_F}VAR${NC} ${KEY_F}:=${NC} ${ARGS_F}value${NC}        ${H2}→${NC} Set variable, worked out once, right away\n"
-    printf "  ${ARGS_F}VAR${NC} ${KEY_F}?=${NC} ${ARGS_F}value${NC}        ${H2}→${NC} Set variable only if it is not set yet\n"
-    printf "  ${ARGS_F}\$(VAR)${NC}              ${H2}→${NC} Use variable\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}phony targets:${NC}\n"
-    printf "  ${ARGS_F}.PHONY: clean${NC}       ${H2}→${NC} Declare phony target\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}example (indent commands with a tab, not spaces):${NC}\n"
-    printf "  ${ARGS_F}.PHONY: clean\n"
-    printf "  clean:\n"
-    printf "  \trm -rf *.pyc __pycache__/${NC}\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}makefile cheatsheet${NC}"
+        _tt_section "common targets:" <<'EOF'
+make → run default target, the first one
+make ‹target› → run specific target
+make -n ‹target› → only show what would run
+make -B ‹target› → run even if up to date
+make -j8 → 8 jobs at once
+make -C ‹dir› → use the Makefile in there
+make ‹VAR=value› → replace a variable
+EOF
+        _tt_section "variables:" <<'EOF'
+‹VAR› = ‹value› → worked out each time it is used
+‹VAR› := ‹value› → worked out once, right away
+‹VAR› ?= ‹value› → only if it is not set yet
+‹VAR› += ‹value› → add to it
+$(‹VAR›) → use variable
+$$HOME  $$(date) → for the shell, not make
+EOF
+        _tt_section "in a rule:" <<'EOF'
+target: needs → runs when needs are newer
+$@  $<  $^ → target, first need, all needs
+%.o: %.c → any .o from its .c
+target: needs | ‹dir› → must exist, its age is ignored
+@‹cmd› → don't print the command
+-‹cmd› → keep going if it fails
+cd ‹dir› && ‹cmd› → each line starts a new shell
+EOF
+        _tt_section "functions:" <<'EOF'
+$(wildcard src/*.c) → matching files
+$(SRC:.c=.o) → change the endings
+$(shell git rev-parse HEAD) → output of a command
+$(filter-out ‹x›,$(SRC)) → all but x
+EOF
+        _tt_section "phony targets:" <<'EOF'
+.PHONY: ‹clean› → not a file, so always run it
+EOF
+        _tt_section "special lines:" <<'EOF'
+.DEFAULT_GOAL := help → what plain "make" runs
+include .env → use its variables
+export → pass them on to commands
+SHELL := /bin/bash → instead of sh
+.ONESHELL: → one shell for the whole rule
+EOF
+        _tt_section "errors:" <<'EOF'
+missing separator → spaces, use a tab
+No rule to make target → typo, or a missing file
+is up to date → add it to .PHONY
+EOF
+        _tt_section "example (indent commands with a tab, not spaces):" <<'EOF'
+.PHONY: clean
+clean:
+        rm -rf *.pyc __pycache__/
+EOF
+        _tt_section "make help, from \"target: ## what it does\" lines:" <<'EOF'
+.PHONY: help
+help:
+        @grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*##/:/'
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Python cheatsheet
 function pytt() {
-    printf "${HDR_F}python cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}run & env:${NC}\n"
-    printf "  ${EXE_F}python${NC} ${ARGS_F}file.py${NC}            ${H2}→${NC} Run script\n"
-    printf "  ${EXE_F}python -m venv${NC} ${ARGS_F}venv${NC}       ${H2}→${NC} Create virtualenv\n"
-    printf "  ${EXE_F}source venv/bin/activate${NC}  ${H2}→${NC} Activate venv\n"
-    printf "  ${EXE_F}pip install${NC} ${ARGS_F}package${NC}       ${H2}→${NC} Install package\n"
-    printf "  ${EXE_F}pip freeze >${NC} ${ARGS_F}req.txt${NC}      ${H2}→${NC} Export requirements\n"
-    printf "  ${EXE_F}pip install -r${NC} ${ARGS_F}req.txt${NC}    ${H2}→${NC} Install from requirements\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}common commands:${NC}\n"
-    printf "  ${EXE_F}python -m http.server${NC}     ${H2}→${NC} Simple HTTP server\n"
-    printf "  ${EXE_F}python -i${NC} ${ARGS_F}file.py${NC}         ${H2}→${NC} Run and enter REPL\n"
-    printf "  ${EXE_F}python -c${NC} ${ARGS_F}'code'${NC}          ${H2}→${NC} Run one-liner\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}testing:${NC}\n"
-    printf "  ${EXE_F}pytest${NC}                    ${H2}→${NC} Run tests\n"
-    printf "  ${EXE_F}pytest -k${NC} ${ARGS_F}test_func${NC}       ${H2}→${NC} Run specific test\n"
-    printf "  ${EXE_F}coverage run -m pytest${NC}    ${H2}→${NC} Run tests with coverage\n"
-    printf "  ${EXE_F}coverage report${NC}           ${H2}→${NC} Show coverage\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}formatting & lint:${NC}\n"
-    printf "  ${EXE_F}black .${NC}                   ${H2}→${NC} Format code\n"
-    printf "  ${EXE_F}isort .${NC}                   ${H2}→${NC} Sort imports\n"
-    printf "  ${EXE_F}flake8 .${NC}                  ${H2}→${NC} Lint code\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}python cheatsheet${NC}"
+        _tt_section "run & env:" <<'EOF'
+python ‹file.py› → run script
+python -m venv ‹venv› → create virtualenv
+source ‹venv›/bin/activate → activate venv
+pip install ‹package› → install package
+pip install -r ‹req.txt› → install from requirements
+pip install -e . → this project, editable
+pip freeze > ‹req.txt› → export requirements
+EOF
+        _tt_section "uv, faster than pip & venv:" <<'EOF'
+uv init ‹app› → new project
+uv add ‹package›  uv add --dev ‹pytest›
+→ add a package
+uv sync → install what the lock file says
+uv run ‹file.py› → run in the project's venv
+uvx ‹tool› → run without installing
+uv python install 3.13
+→ get another python
+uv venv; uv pip install -r ‹req.txt›
+→ without a project
+EOF
+        _tt_section "common commands:" <<'EOF'
+python -m http.server → simple HTTP server
+python -i ‹file.py› → run and enter REPL
+python -c ‹'code'› → run one-liner
+python -m json.tool ‹file.json› → check and tidy json
+EOF
+        _tt_section "testing:" <<'EOF'
+pytest → run tests
+pytest -k ‹test_func› → run specific test
+pytest ‹test_a.py›::‹test_func›
+→ exactly this one
+pytest -x --lf → last failures, stop at one
+pytest -s --pdb → show prints, debug fails
+pytest --durations=5 → slowest tests
+coverage run -m pytest → run tests with coverage
+coverage report -m → show coverage, missed lines
+EOF
+        _tt_section "formatting & lint:" <<'EOF'
+black . → format code
+isort . → sort imports
+flake8 . → lint code
+ruff format .  ruff check --fix .
+→ all three, faster
+mypy ‹file.py› → check types
+EOF
+        _tt_section "lists, dicts & strings:" <<'EOF'
+[x.name for x in a if x.ok]
+→ filter and pick
+{k: v for k, v in d.items() if v}
+→ the same for a dict
+d.get(k, 0)  d | other → with a default, merge two
+first, *rest = a → take apart
+a[-1]  a[::-1]  a[:3] → last, reversed, first 3
+for i, x in enumerate(a, 1):
+→ with a counter
+zip(a, b, strict=True) → pairs, same length
+sorted(a, key=lambda x: x.age)
+→ by a field
+f"{x:.2f} {n:,} {x=}" → 3.14, 1,000, x=3.14159
+", ".join(a)  s.split(",")
+→ list to text, and back
+EOF
+        _tt_section "from the standard library:" <<'EOF'
+Path("a") / "b.txt" → pathlib: .read_text()
+Counter(a).most_common(3)
+→ collections: count
+defaultdict(list) → collections: d[k].append(x)
+@dataclass → dataclasses: with fields
+@cache → functools: remember results
+subprocess.run(["ls"], check=True)
+→ fail if it fails
+datetime.now(timezone.utc)
+→ time with a zone
+EOF
+        _tt_section "functions & errors:" <<'EOF'
+def f(a, *args, b=1, **kwargs):
+→ any arguments
+def f(a: int, b: str | None = None) -> bool:
+→ types
+with open(‹p›) as f: → closes it for you
+except ValueError as e: raise MyError() from e
+→ keeps the first error
+yield x → one at a time
+await asyncio.gather(a(), b())
+→ wait on both at once
+EOF
+        _tt_section "traps:" <<'EOF'
+def f(a=[]): → shared by all calls
+x is None, x == 5 → same object, same value
+0.1 + 0.2 != 0.3 → use Decimal for money
+b = a → same list, not a copy
+except: → use except Exception
+threads don't speed up math
+→ use processes
+EOF
+        _tt_section "debug & speed:" <<'EOF'
+breakpoint() → stop here (n, s, c)
+python -m pdb -c continue ‹file.py›
+→ stop at a crash
+logging.exception("‹msg›") → log with the traceback
+python -m timeit ‹'code'› → time a line
+python -m cProfile -s cumtime ‹file.py›
+→ what is slow
+python -X importtime ‹file.py›
+→ slow imports
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Docker-compose cheatsheet
 function dctt() {
-    printf "${HDR_F}docker-compose cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}common commands:${NC}\n"
-    printf "  ${EXE_F}docker-compose up -d${NC}                                ${H2}→${NC} Start services\n"
-    printf "  ${EXE_F}docker-compose down${NC}                                 ${H2}→${NC} Stop and remove\n"
-    printf "  ${EXE_F}docker-compose build${NC}                                ${H2}→${NC} Build images\n"
-    printf "  ${EXE_F}docker-compose logs${NC}                                 ${H2}→${NC} Show logs\n"
-    printf "  ${EXE_F}docker-compose exec svc sh${NC}                          ${H2}→${NC} Shell in container\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}other:${NC}\n"
-    printf "  ${EXE_F}docker-compose ps${NC}                                   ${H2}→${NC} List containers\n"
-    printf "  ${EXE_F}docker-compose restart svc${NC}                          ${H2}→${NC} Restart service\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}docker-compose cheatsheet${NC}"
+        _tt_section "common commands:" <<'EOF'
+docker-compose up -d → start services
+docker-compose up -d --build ‹svc›
+→ rebuild, start one
+docker-compose down → stop and remove
+docker-compose down -v → and delete the data
+docker-compose build → build images
+docker-compose pull → get newer images
+docker-compose logs -f --tail 100 ‹svc›
+→ show logs, follow
+docker-compose exec ‹svc› sh → shell in container
+docker-compose run --rm ‹svc cmd›
+→ one-off command
+EOF
+        _tt_section "other:" <<'EOF'
+docker-compose ps -a → list containers, stopped too
+docker-compose restart ‹svc›
+→ restart service
+docker-compose up -d ‹svc›
+→ apply changed yml or .env
+docker-compose stop ‹svc›
+→ stop, keep it
+docker-compose config → final yml, filled in
+docker-compose cp ‹svc›:‹/file› .
+→ copy a file out
+docker-compose top → what runs inside
+docker-compose watch → rebuild or sync as you edit
+EOF
+        _tt_section "several files & setups:" <<'EOF'
+-f ‹a.yml› -f ‹b.yml› → the second one adds or replaces
+compose.override.yml
+→ loaded without asking
+--env-file ‹.env.test›
+→ another .env
+--profile ‹debug› up → also start services with it
+-p ‹name› → second copy, side by side
+--scale ‹web›=3 → 3 of one service
+EOF
+        _tt_section "services in compose.yml:" <<'EOF'
+image: ‹postgres:16›  build: .
+→ ready made, or your own
+ports: ["8080:80"] → yours : theirs
+volumes: ["./src:/app", "data:/data"]
+→ folder, volume
+environment:  env_file: .env
+→ settings
+restart: unless-stopped → comes back after a reboot
+db:5432 → other services, by name
+${‹PORT›:-8080} → from .env, or a default
+EOF
+        _tt_section "wait until the database is ready:" <<'EOF'
+db:
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres"]
+    interval: 5s
+web:
+  depends_on:
+    db: {condition: service_healthy}
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Docker cheatsheet
 function dktt() {
-    printf "${HDR_F}docker cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}docker${NC}                 ${H2}→${NC} ${KEY_F}dk${NC} (docker)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dkps${NC} (list running containers)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dkc${NC} (list all docker containers)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dki${NC} (list docker images)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dkdf${NC} (run docker system df)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dkl${NC} (run docker logs <requires at least 1 argument CONTAINER>)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dklf${NC} (docker logs -f <requires at least 1 argument CONTAINER>)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dks${NC} (docker service <require COMMAND ie create, inspect, logs etc>)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}dkrm${NC} (docker rm <requires at least 1 argument CONTAINER>)\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}docker functions${NC}      \n"
-    print_tt "$DOTFILES_CONFIG_DIR/.bash_docker"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}docker cheatsheet${NC}"
+        _tt_section "shortcuts:" <<'EOF'
+dk → docker
+dkps → list running containers
+dkc → list all docker containers
+dki → list docker images
+dkdf → disk space used by docker
+dkl ‹container› → logs
+dklf ‹container› → logs, follow
+dks ‹command› → docker service: create, ...
+dkrm ‹container› → remove a container
+EOF
+        printf '%s\n%s\n' "$br" "${SUB_F}docker functions:${NC}"
+        print_tt "$DOTFILES_CONFIG_DIR/.bash_docker"
+        _tt_section "run:" <<'EOF'
+docker run --rm -it ‹image› sh
+→ try an image, then clean up
+-d --name ‹web› → in the background, named
+-p 8080:80 → port 80, as localhost:8080
+-v "$PWD":/app → share this folder
+-v ‹data›:/var/lib/data → keep data in a volume
+-e KEY=‹value›  --env-file .env
+→ environment
+--entrypoint sh → skip the start command
+EOF
+        _tt_section "look inside:" <<'EOF'
+docker exec -it ‹container› sh
+→ shell in a running one
+docker logs -f --tail 100 ‹container›
+→ last lines, follow
+docker cp ‹container›:‹/file› . → copy a file out
+docker inspect ‹container› → every setting
+docker stats → cpu and memory, live
+docker port ‹container› → open ports
+docker diff ‹container› → files it changed
+EOF
+        _tt_section "images:" <<'EOF'
+docker build -t ‹name:tag› . → build
+docker build --target ‹stage› . → only up to a stage
+docker build --progress=plain .
+→ show all the output
+docker history ‹image› → size of each layer
+docker tag ‹image user/name:tag›
+→ name it for a registry
+docker push ‹user/name:tag› → upload
+docker save ‹image› | gzip > ‹image.tgz›
+→ to a file
+EOF
+        _tt_section "networks & volumes:" <<'EOF'
+docker network create ‹net›
+→ a network
+--network ‹net› → they find each other by name
+host.docker.internal → your computer, from inside
+docker volume ls → list volumes
+docker volume inspect ‹data›
+→ where it is
+EOF
+        _tt_section "clean up:" <<'EOF'
+docker container prune
+→ stopped containers
+docker image prune -a → images nothing uses
+docker builder prune → build cache
+docker system prune → a bit of each, keeps volumes
+docker volume prune -a
+→ unused volumes, deletes data
+EOF
+        _tt_section "why did it stop?" <<'EOF'
+docker inspect -f '{{.State.ExitCode}}' ‹container›
+→ its exit code
+0 → it had nothing left to do
+1 → the app failed, read the logs
+126  127 → not executable, command not found
+137 → killed, often out of memory
+143 → asked to stop (docker stop)
+EOF
+        _tt_section "dockerfile tips:" <<'EOF'
+FROM ‹python:3.13-slim› → pin a version, not latest
+COPY requirements.txt, install, COPY .
+→ faster rebuilds
+FROM ... AS build → keep build tools out
+RUN apt-get update && apt-get install -y ‹x›
+→ as one RUN
+CMD ["python", "app.py"] → as a list, stops cleanly
+USER ‹app› → don't run as root
+.dockerignore → keep .git, .env, venv out
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # Vim cheatsheet
 function vtt() {
-    printf "${HDR_F}vim cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}modes:${NC}\n"
-    printf "  ${ARGS_F}i${NC}                    ${H2}→${NC} Insert mode\n"
-    printf "  ${ARGS_F}Esc${NC}                  ${H2}→${NC} Normal mode\n"
-    printf "  ${ARGS_F}:${NC}                    ${H2}→${NC} Command mode\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}navigation:${NC}\n"
-    printf "  ${ARGS_F}h j k l${NC}              ${H2}→${NC} Left Down Up Right\n"
-    printf "  ${ARGS_F}w/b/e${NC}                ${H2}→${NC} Next/Prev/End of word\n"
-    printf "  ${ARGS_F}0/$ ${NC}                 ${H2}→${NC} Start/End of line\n"
-    printf "  ${ARGS_F}gg/G${NC}                 ${H2}→${NC} Top/Bottom of file\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}editing:${NC}\n"
-    printf "  ${ARGS_F}x${NC}                    ${H2}→${NC} Delete char\n"
-    printf "  ${ARGS_F}dd${NC}                   ${H2}→${NC} Delete line\n"
-    printf "  ${ARGS_F}yy${NC}                   ${H2}→${NC} Yank (copy) line\n"
-    printf "  ${ARGS_F}p${NC}                    ${H2}→${NC} Paste\n"
-    printf "  ${ARGS_F}u${NC}                    ${H2}→${NC} Undo\n"
-    printf "  ${ARGS_F}Ctrl+r${NC}               ${H2}→${NC} Redo\n"
-    printf "  ${ARGS_F}r${NC}${WHITE}char${NC}                ${H2}→${NC} Replace char\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}search:${NC}\n"
-    printf "  ${ARGS_F}/${NC}${WHITE}pattern${NC}             ${H2}→${NC} Search forward\n"
-    printf "  ${ARGS_F}?${NC}${WHITE}pattern${NC}             ${H2}→${NC} Search backward\n"
-    printf "  ${ARGS_F}n/N${NC}                  ${H2}→${NC} Next/Prev match\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}save & quit:${NC}\n"
-    printf "  ${ARGS_F}:${NC}${WHITE}w${NC}                   ${H2}→${NC} Save\n"
-    printf "  ${ARGS_F}:${NC}${WHITE}q${NC}                   ${H2}→${NC} Quit\n"
-    printf "  ${ARGS_F}:${NC}${WHITE}wq${NC}                  ${H2}→${NC} Save & Quit\n"
-    printf "  ${ARGS_F}:${NC}${WHITE}q!${NC}                  ${H2}→${NC} Quit without saving\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}your shortcuts:${NC}\n"
-    printf "  ${KEY_F}Space n${NC}              ${H2}→${NC} Show/hide the file tree\n"
-    printf "  ${KEY_F}Space f${NC}              ${H2}→${NC} Format the file (Python, with ruff)\n"
-    printf "  ${KEY_F}Space Space${NC}          ${H2}→${NC} Clear search highlights\n"
-    printf "  ${KEY_F}Ctrl+h/j/k/l${NC}         ${H2}→${NC} Move between splits\n"
-    printf "  ${KEY_F}za${NC}                   ${H2}→${NC} Open/close a fold\n"
-    printf "  ${KEY_F}:Sw${NC}                  ${H2}→${NC} Save with sudo\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}windows clipboard (wsl):${NC}\n"
-    printf "  ${KEY_F}yy${NC}                   ${H2}→${NC} Copy the line, also to Windows\n"
-    printf "  ${KEY_F}v, move, y${NC}           ${H2}→${NC} Copy a selection, also to Windows\n"
-    printf "  ${KEY_F}Ctrl+Shift+v${NC}         ${H2}→${NC} Paste from Windows, in insert mode\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}undo & recovery:${NC}\n"
-    printf "  ${KEY_F}u${NC}                    ${H2}→${NC} Also undoes changes from before you closed the file\n"
-    printf "  ${KEY_F}R${NC}                    ${H2}→${NC} At a swap file warning: recover unsaved work after a crash\n"
-    printf "  ${KEY_F}Q${NC}                    ${H2}→${NC} At a swap file warning: back out, it is open elsewhere\n"
-    printf "                       ${H2}→${NC} Both are off for files with secrets, such as .env\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}vim cheatsheet${NC}"
+        _tt_section "modes:" <<'EOF'
+i  a → insert before, after the cursor
+I  A → insert at the start, end of the line
+o  O → new line below, above
+v  V  Ctrl+v → select characters, lines, a block
+Esc → normal mode
+: → command mode
+EOF
+        _tt_section "navigation:" <<'EOF'
+h j k l → left down up right
+w/b/e → next/prev/end of word
+0/$  ^ → start/end of line, first character
+gg/G → top/bottom of file
+33G → go to line 33 (any number)
+5j → 5 lines down (relative numbers)
+f‹x›  t‹x›  ; → to the next x, before it, again
+% → matching bracket
+{  } → previous, next paragraph
+Ctrl+d  Ctrl+u → half a page down, up
+Ctrl+o  Ctrl+i → jump back, forward
+zz → center the screen on the cursor
+EOF
+        _tt_section "editing:" <<'EOF'
+x  dd  D → delete char, line, rest of line
+yy  p  P → yank (copy), paste after, before
+u  Ctrl+r → undo, redo
+r‹x› → replace one char with x
+cc  C → change the line, the rest of it
+.  → repeat the last change
+J → join with the next line
+>>  <<  == → indent, unindent, fix the indent
+~  guiw  gUiw → swap case, lower, upper case a word
+Ctrl+a  Ctrl+x → add, subtract 1 from a number
+EOF
+        _tt_section "actions work on text (d, c, y, v):" <<'EOF'
+ciw → change the word
+ci"  di(  yi{ → inside quotes, brackets
+da"  da( → with the quotes or brackets too
+dap  yip → a paragraph
+cit → inside an html tag
+dt‹x›  d$  dG → until x, line end, file end
+EOF
+        _tt_section "quotes & brackets (surround):" <<'EOF'
+ysiw" → put quotes around the word
+cs"' → change " to '
+ds( → remove the brackets
+S" → around the selection
+EOF
+        _tt_section "search & replace:" <<'EOF'
+/‹pattern›  ?‹pattern›
+→ search forward, backward
+n/N → next/prev match
+*  # → next, previous of this word
+:%s/‹old›/‹new›/gc → replace in the file, asks each time
+:s/‹old›/‹new›/g → in this line, or the selection
+cgn, then . → change a match, then the next
+:g/‹pattern›/d  :v/‹pattern›/d
+→ delete lines with, without it
+EOF
+        _tt_section "many lines at once:" <<'EOF'
+Ctrl+v, move, I, type, Esc → insert on each line
+V, move, :norm A; → add ; to each line
+gv → select the same again
+:sort u → sort it, no repeats
+EOF
+        _tt_section "macros, registers, marks:" <<'EOF'
+qa ... q → record a macro in a
+@a  @@  5@a → run it, again, 5 times
+"ayy  "ap → copy into a, paste from a
+"0p → paste the yank, not a delete
+:reg → what is in every register
+ma  `a → set mark a, go back to it
+EOF
+        _tt_section "save & quit:" <<'EOF'
+:w  :q → save, quit
+:wq  ZZ → save & quit
+:q!  ZQ → quit without saving
+:wa  :qa  :xa → save all, quit all, both
+EOF
+        _tt_section "files & splits:" <<'EOF'
+:e ‹file› → open a file
+:sp  :vs → split below, beside
+:ls  :b ‹name›  :bd → open files, switch, close
+Ctrl+w =  Ctrl+w o → equal sizes, only this split
+gf → open the file it names
+gt  gT → next, previous tab
+:r !‹cmd› → insert the output of a command
+EOF
+        _tt_section "your shortcuts:" <<'EOF'
+Space n → show/hide the file tree
+Space f → format the file (Python, with ruff)
+Space Space → clear search highlights
+Ctrl+h/j/k/l → move between splits
+Tab → complete, or expand a snippet
+za  zM  zR → toggle a fold, close all, open all
+:Sw → save with sudo
+EOF
+        _tt_section "git & linting (fugitive, ale):" <<'EOF'
+:Git → s stage, u unstage, cc commit
+:Git blame → who changed each line
+:Gdiffsplit → compare with the staged version
+]c  [c → next, previous change in a diff
+:ALENext  :ALEDetail
+→ next problem, all about it
+EOF
+        _tt_section "windows clipboard (wsl):" <<'EOF'
+yy → copy the line, also to Windows
+v, move, y → copy a selection, also to Windows
+Ctrl+Shift+v → paste from Windows, in insert mode
+EOF
+        _tt_section "undo & recovery:" <<'EOF'
+u → works even after closing the file
+:earlier 10m
+→ as it was 10 minutes ago
+R → swap file warning: recover after a crash
+Q → swap file warning: open elsewhere, back out
+→ both off for files with secrets, like .env
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # fdfind (fd) cheatsheet
 function fdtt() {
-    printf "${HDR_F}fdfind (fd) cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}basics:${NC}                ${H2}→${NC} ${EXE_F}fd${NC} ${ARGS_F}pattern${NC} (search recursively)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -e${NC} ${ARGS_F}ext${NC} (search by extension)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -H${NC} (include hidden files)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -I${NC} (include .gitignore'd files)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -g${NC} ${ARGS_F}glob${NC} (use glob instead of regex)\n"
-    printf "${SUB_F}filtering:${NC}             ${H2}→${NC} ${EXE_F}fd -t f${NC} (files only)         ${H2}→${NC} ${EXE_F}fd -t d${NC} (dirs only)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -t x${NC} (executables)        ${H2}→${NC} ${EXE_F}fd -t l${NC} (symlinks)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}fd -S${NC} ${ARGS_F}+10M${NC} (over 10 MB)      ${H2}→${NC} ${EXE_F}fd --changed-within${NC} ${ARGS_F}1h${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}execution (exec):${NC}\n"
-    printf "  ${EXE_F}fd${NC} ${ARGS_F}pat${NC} ${EXE_F}-x${NC} ${ARGS_F}cmd${NC}                                       ${H2}→${NC} execute command for each result\n"
-    printf "  ${EXE_F}fd -e jpg -x convert {} {.}.png${NC}                     ${H2}→${NC} batch convert extensions\n"
-    printf "  ${EXE_F}fd -t f${NC} ${ARGS_F}pat${NC} ${EXE_F}-X rm${NC}                                   ${H2}→${NC} delete all matching files (run without -X rm first)\n"
-    printf "  ${EXE_F}fd -p${NC} ${ARGS_F}'/path/pat'${NC}                                   ${H2}→${NC} match against the full path\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}ref placeholders:${NC}\n"
-    printf "  ${KEY_F}{}${NC}                   ${H2}→${NC} full path (default)\n"
-    printf "  ${KEY_F}{.}${NC}                  ${H2}→${NC} path without extension\n"
-    printf "  ${KEY_F}{/}${NC}                  ${H2}→${NC} basename only (filename)\n"
-    printf "  ${KEY_F}{//}${NC}                 ${H2}→${NC} parent directory\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}fdfind (fd) cheatsheet${NC}"
+        _tt_section "basics:" <<'EOF'
+fd ‹pattern› → search recursively
+fd ‹pattern dir› → search in another folder
+fd . ‹dir› → list everything in it
+fd -e ‹ext› → search by extension
+fd -g ‹'*.txt'› → use glob instead of regex
+fd -p ‹'src/.*test'› → match against the full path
+fd -s ‹Pattern› → upper and lower case matter
+EOF
+        _tt_section "hidden & ignored:" <<'EOF'
+fd -H → include hidden files
+fd -I → include .gitignore'd files
+fd -u → both
+fd -E ‹node_modules› → leave out
+EOF
+        _tt_section "filtering:" <<'EOF'
+fd -t f  fd -t d → files only, dirs only
+fd -t x  fd -t l → executables, symlinks
+fd -t e → empty files and folders
+fd -S ‹+10M›  fd -S ‹-1k› → over 10 MB, under 1 kB
+fd --changed-within ‹1h› → changed in the last hour
+fd --changed-before ‹2weeks›
+→ older than that
+fd -d ‹2› → at most 2 folders deep
+EOF
+        _tt_section "output:" <<'EOF'
+fd -l → details, like ls -l
+fd -a → full paths
+fd -1 ‹pattern› → stop at the first one
+fd -0 ‹pattern› | xargs -0 ‹cmd› → safe with spaces
+EOF
+        _tt_section "execution (exec):" <<'EOF'
+fd ‹pat› -x ‹cmd› → execute command for each result
+fd ‹pat› -X ‹cmd› → one command with all results
+fd -e jpg -x convert {} {.}.png
+→ batch convert extensions
+fd -t f ‹pat› -X rm → delete matches, list them first
+fd -e py -X wc -l → lines per file
+fd -e md -X vim → open them all
+fd -e zip -x unzip {} -d {.}
+→ each in its own folder
+EOF
+        _tt_section "ref placeholders:" <<'EOF'
+{} → full path (default)
+{.} → path without extension
+{/} → basename only (filename)
+{//} → parent directory
+{/.} → basename without extension
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # ripgrep (rg) cheatsheet
 function rgtt() {
-    printf "${HDR_F}ripgrep (rg) cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}searching:${NC}             ${H2}→${NC} ${EXE_F}rg${NC} ${ARGS_F}'pattern'${NC} (recursive search)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}rg -i${NC} (case insensitive)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}rg -v${NC} (invert match/exclude)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}rg -F${NC} (fixed string/no regex)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}rg -w${NC} (match whole word only)\n"
-    printf "${SUB_F}filtering:${NC}             ${H2}→${NC} ${EXE_F}rg -t${NC} ${ARGS_F}py${NC} (only python files)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}rg -T${NC} ${ARGS_F}js${NC} (exclude javascript files)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}rg -g${NC} ${ARGS_F}'*.md'${NC} (glob/filename filter)\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}context & view:${NC}\n"
-    printf "  ${EXE_F}rg -C 3${NC} ${ARGS_F}pat${NC}                                         ${H2}→${NC} show 3 lines of context (A+B)\n"
-    printf "  ${EXE_F}rg -l${NC} ${ARGS_F}pat${NC}                                           ${H2}→${NC} only show filenames with matches\n"
-    printf "  ${EXE_F}rg -p${NC} ${ARGS_F}pat${NC}                                           ${H2}→${NC} 'pretty' (headings + colors)\n"
-    printf "  ${EXE_F}rg --stats${NC} ${ARGS_F}pat${NC}                                      ${H2}→${NC} see speed/file stats\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}find & replace (preview):${NC}\n"
-    printf "  ${EXE_F}rg${NC} ${ARGS_F}'old'${NC} ${EXE_F}-r${NC} ${ARGS_F}'new'${NC}                                   ${H2}→${NC} preview replacement in stdout\n"
-    printf "  ${EXE_F}rg${NC} ${ARGS_F}'(..) (..)'${NC} ${EXE_F}-r${NC} ${ARGS_F}'\$2 \$1'${NC}                           ${H2}→${NC} swap capture groups\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}ripgrep (rg) cheatsheet${NC}"
+        _tt_section "searching:" <<'EOF'
+rg ‹'pattern'› → recursive search
+rg ‹'pattern' dir› → in one folder or file
+rg -i  rg -S → any case, only if all lowercase
+rg -v → invert match/exclude
+rg -F → fixed string/no regex
+rg -w → match whole word only
+rg -e ‹a› -e ‹b› → either one
+rg -- ‹-x› → text that starts with -
+EOF
+        _tt_section "filtering:" <<'EOF'
+rg -t ‹py› → only python files
+rg -T ‹js› → exclude javascript files
+rg -g ‹'*.md'› → glob/filename filter
+rg -g ‹'!tests/**'› → leave out
+rg --type-list → names for -t
+EOF
+        _tt_section "hidden & ignored:" <<'EOF'
+rg --hidden → hidden files too
+rg -u  rg -uu → + .gitignore'd, + hidden
+rg -z → inside .gz files
+EOF
+        _tt_section "context & view:" <<'EOF'
+rg -C 3 ‹pat› → show 3 lines of context (A+B)
+rg -A 5  rg -B 5 → only after, only before
+rg -l ‹pat› → only show filenames with matches
+rg --files-without-match ‹pat›
+→ files without it
+rg -c ‹pat› → matching lines per file
+rg -o ‹pat› → only the matching part
+rg -p ‹pat› | less -R
+→ 'pretty' (headings + colors)
+rg --stats ‹pat› → see speed/file stats
+rg --files → files it would search
+EOF
+        _tt_section "regex:" <<'EOF'
+\bword\b  ^start  end$ → word, start, end of line
+\d+  \w+  \s* → digits, letters, spaces
+"(.*?)" → shortest match
+(foo|bar)  [^,]+ → either, anything but commas
+rg -U ‹'a.*\n.*b'› → across lines
+rg -P ‹'foo(?!bar)'› → foo, not before bar
+EOF
+        _tt_section "find & replace (preview):" <<'EOF'
+rg ‹'old'› -r ‹'new'› → preview replacement in stdout
+rg ‹'(..) (..)'› -r ‹'$2 $1'›
+→ swap capture groups
+rg -l ‹old› | xargs sd ‹old new›
+→ really change the files
+EOF
+        _tt_section "handy:" <<'EOF'
+rg -t py '^\s*(def|class) ' → functions and classes
+rg 'TODO|FIXME' → what is left to do
+rg -oIN 'https?://\S+' | sort -u
+→ every link, once
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # sd (search & displace) cheatsheet
 function sdtt() {
-    printf "${HDR_F}sd (sed alternative) cheatsheet${NC}\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}basics:${NC}                ${H2}→${NC} ${EXE_F}sd${NC} ${ARGS_F}'find' 'replace' file.txt${NC}\n"
-    printf "                       ${H2}→${NC} ${EXE_F}sd -F${NC} (string literal mode / no regex)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}sd -p${NC} (preview changes in stdout)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}sd -f${NC} ${ARGS_F}flags${NC} (e.g. -f i for case-insensitive)\n"
-    printf "${SUB_F}regex:${NC}                 ${H2}→${NC} ${EXE_F}sd${NC} ${ARGS_F}'(..) (..)' '\$2 \$1'${NC} (capture groups)\n"
-    printf "                       ${H2}→${NC} ${EXE_F}sd${NC} ${ARGS_F}'\d{4}' 'YEAR'${NC} (standard regex syntax)\n"
-    printf "%s\n" "$br"
-    printf "${SUB_F}power moves (with fd/rg):${NC}\n"
-    printf "  ${EXE_F}fd -e py | xargs sd 'old' 'new'${NC}                     ${H2}→${NC} find & replace in all .py files\n"
-    printf "  ${EXE_F}rg -l 'fixme' | xargs sd 'fixme' 'DONE'${NC}             ${H2}→${NC} replace only in files with match\n"
-    printf "  ${EXE_F}cat file | sd 'pattern' 'replacement'${NC}               ${H2}→${NC} use as a pipe/stream filter\n"
-    printf "%s\n" "$br"
+    {
+        printf '%s\n' "${HDR_F}sd (sed alternative) cheatsheet${NC}"
+        _tt_section "basics:" <<'EOF'
+sd ‹'find' 'replace' file.txt›
+→ changes the file right away
+sd -p → preview changes in stdout
+sd -F → string literal mode / no regex
+sd -n 1 → only the first match
+sd -f ‹flags› → e.g. -f i for case-insensitive
+sd -- ‹'-x' '-y' file.txt›
+→ text that starts with -
+EOF
+        _tt_section "regex:" <<'EOF'
+sd ‹'(..) (..)' '$2 $1'› → capture groups
+sd ‹'(\w+)' '${1}_x'› → braces when text follows
+sd ‹'(?P<y>\d{4})' '$y!'› → named groups
+sd ‹'\d{4}' 'YEAR'› → standard regex syntax
+EOF
+        _tt_section "flags for -f:" <<'EOF'
+i → any case
+w → whole words only
+s → . also matches line ends
+EOF
+        _tt_section "recipes:" <<'EOF'
+sd '[ \t]+$' '' → remove spaces at line ends
+sd '\r\n' '\n' → windows line ends to linux
+sd '\n' ',' → one line, with commas
+sd '\n{3,}' '\n\n' → at most one empty line
+sd '^(.)' '# $1' → comment out every line
+EOF
+        _tt_section "power moves (with fd/rg):" <<'EOF'
+fd -e py | xargs sd 'old' 'new'
+→ find & replace in all .py files
+rg -l 'fixme' | xargs sd 'fixme' 'DONE'
+→ replace only in files with match
+cat file | sd 'pattern' 'replacement'
+→ use as a pipe/stream filter
+EOF
+        _tt_section "if you know sed:" <<'EOF'
+sed -i 's/a/b/g' ‹file› → sd a b file
+sed 's/a/b/g' ‹file› → sd -p a b file
+sed 's/\(x\)/\1y/g' → sd '(x)' '${1}y'
+EOF
+        printf '%s\n' "$br"
+    } | _tt_columns
 }
 
 # General cheatsheet expanded. Pass a word to search, such as: ttt git

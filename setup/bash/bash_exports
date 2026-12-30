@@ -51,7 +51,10 @@ if [[ "$OS_TYPE" == "wsl" ]]; then
     path_append "/c/Windows"
     path_append "/c/Windows/System32/WindowsPowerShell/v1.0"
     # VS Code, installed for one Windows user (any name) or for everyone
-    for vscode_bin in /c/Users/*/"AppData/Local/Programs/Microsoft VS Code/bin" "/c/Program Files/Microsoft VS Code/bin"; do
+    # (only the user folder is a pattern, as searching the whole path is slow)
+    for vscode_bin in /c/Users/*/ "/c/Program Files/"; do
+        [[ "$vscode_bin" == /c/Users/* ]] && vscode_bin+="AppData/Local/Programs/"
+        vscode_bin+="Microsoft VS Code/bin"
         [[ -f "$vscode_bin/code" ]] && path_append "$vscode_bin"
     done
     unset vscode_bin

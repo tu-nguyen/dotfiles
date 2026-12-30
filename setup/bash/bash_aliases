@@ -345,6 +345,7 @@ alias gclean='git clean -f'
 alias gclone='git clone'
 alias gf='git f'
 alias gfetch='git f'
+alias gpf='gpushf'  # force push with lease, refuses main
 alias gconflicts='git conflicts'  # list files with conflicts
 
 # ------------------------------------------

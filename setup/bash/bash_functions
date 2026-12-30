@@ -1392,6 +1392,24 @@ function gpush() {
     git push -u origin "$branch"
 }
 
+# Git push after a rebase or amend, stops if origin has commits you have not fetched
+function gpushf() {
+    local branch=$(git rev-parse --abbrev-ref HEAD)
+
+    if [[ -z "$branch" || "$branch" == "HEAD" ]]; then
+        t ERROR "Not on a branch, nothing to push"
+        return 1
+    fi
+
+    if [[ "$branch" == "main" || "$branch" == "master" ]]; then
+        t ERROR "Refusing to force push core branch: ${H}$branch${NC}"
+        return 1
+    fi
+
+    t INFO "Force pushing ${H2}${branch}${NC} to origin.."
+    git push --force-with-lease -u origin "$branch"
+}
+
 # Rename git branch
 function grn() {
     local old_branch=$1

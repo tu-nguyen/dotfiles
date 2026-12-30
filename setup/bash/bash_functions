@@ -1298,12 +1298,19 @@ function gco() {
 
     # Display the menu
     # echo -e "${H}Select a branch to checkout (or type 'x' to exit):${NC}"
+    # Pad the numbers so the branches line up with 10 or more of them
+    local digits=${#colored_branches[@]} label
+    digits=${#digits}
+    target_width=$((target_width - digits + 1))
     for i in "${!colored_branches[@]}"; do
         # printf "${SEL_F}[%s] ${NC}%s\n" "$((i+1))" "${colored_branches[$i]}"
-        menu+=("${SEL_F}[$((i+1))] ${NC}$(printf "%.${target_width}s" "${colored_branches[$i]}")")
+        printf -v label "%-$((digits + 2))s" "[$((i+1))]"
+        menu+=("${SEL_F}$label ${NC}$(printf "%.${target_width}s" "${colored_branches[$i]}")")
     done
-    menu+=("${SEL_F}[n] Create new branch${NC}")
-    menu+=("${BOLD}${RED}[x] Exit${NC}")
+    printf -v label "%-$((digits + 2))s" "[n]"
+    menu+=("${SEL_F}$label Create new branch${NC}")
+    printf -v label "%-$((digits + 2))s" "[x]"
+    menu+=("${BOLD}${RED}$label Exit${NC}")
     menu+=("${BOLD}${WHITE}==========================================${NC}")
 
     if [[ $# -eq 0 ]]; then

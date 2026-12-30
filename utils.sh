@@ -308,7 +308,7 @@ _install_fnm() {
 
 # Function to install VS Code
 _install_vs_code() {
-    if [[ "$OS_TYPE" == "linux" ]]; then
+    if [[ "$OS_TYPE" == "linux" || "$OS_TYPE" == "wsl" ]]; then
         if ! command -v code &> /dev/null; then
             t "Installing ${HDR_F}VS Code${NC}.."
             sudo apt-get install wget gpg
@@ -321,11 +321,6 @@ _install_vs_code() {
             sudo apt install code
         else
             t OK "${HDR_F}$(code --version)${NC} is already installed at ${SUB_F}$(command -v code)${NC}"
-        fi
-    elif [[ "$OS_TYPE" == "wsl" ]]; then
-        # The Linux version doesn't work properly in WSL, use the Windows one
-        if ! command -v code &> /dev/null; then
-            t WARNING "${HDR_F}VS Code${NC} needs to be manually installed in Windows, not in WSL!"
         fi
     elif [[ "$OS_TYPE" == "macos" ]]; then
         t WARNING "${HDR_F}VS Code${NC} needs to be manually installed for macOs!"

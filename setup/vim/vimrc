@@ -28,7 +28,6 @@ Plug 'tmhedberg/SimpylFold'
 Plug 'tpope/vim-fugitive'
 Plug 'tpope/vim-surround'
 Plug 'ervandew/supertab'
-Plug 'vim-scripts/indentpython.vim'
 
 call plug#end()
 
@@ -40,18 +39,23 @@ autocmd VimEnter * if len(filter(values(g:plugs), '!isdirectory(v:val.dir)'))
 " 2. GENERAL SETTINGS
 " ---------------------------------------------------------------------
 let mapleader = " "                 " Use Space as the leader key
-set nocompatible
 filetype plugin indent on
 syntax on
 
 " Colors & UI
-set t_Co=256
+set t_Co=256                        " tmux can report only 8 colors
 colorscheme dracula
 set number relativenumber           " Hybrid line numbers
 set cursorline                      " Highlight current line
 set showmatch
 set laststatus=2
 set noshowmode                      " Airline shows the mode already
+set scrolloff=5                     " Keep some lines visible around the cursor
+set wildmenu                        " Show a menu when completing : commands
+set wildmode=longest:full,full
+set splitright splitbelow           " Open splits to the right and below
+set ttimeout ttimeoutlen=50         " No delay after Esc
+set foldlevelstart=99               " Open files unfolded, za folds
 
 " Search
 set hlsearch
@@ -63,10 +67,57 @@ set smartcase
 set autoread
 set encoding=utf-8
 set nobackup
-set noswapfile
 set mouse=a
-set clipboard=unnamedplus           " Link Vim clipboard to System clipboard
 set hidden                          " Switch buffers without saving
+
+" Keep undo history and crash recovery files together, out of the repos
+let s:state_dir = expand(data_dir)
+for s:name in ['undo', 'swap']
+  if !isdirectory(s:state_dir . '/' . s:name)
+    call mkdir(s:state_dir . '/' . s:name, 'p', 0700)
+  endif
+endfor
+let &undodir = s:state_dir . '/undo//'
+let &directory = s:state_dir . '/swap//'
+set undofile
+set swapfile
+
+" Files with passwords or tokens leave no copies behind
+augroup noCopies
+    autocmd!
+    autocmd BufNewFile,BufReadPre .env,.env.*,*.env,.dotfile_config,.web-login,*.pem,*.key
+        \ setlocal noswapfile noundofile
+augroup END
+
+" System clipboard
+if has('clipboard') || has('nvim')
+  set clipboard=unnamedplus
+elseif !empty($WSL_DISTRO_NAME) && has('job') && executable('powershell.exe')
+  " Ubuntu's vim has no clipboard support, so send yanks to Windows
+  let s:clip_cmd = ['powershell.exe', '-NoProfile', '-Command',
+    \ '$in = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8); Set-Clipboard -Value $in.ReadToEnd()']
+
+  function! s:YankToWindows() abort
+    if v:event.operator !=# 'y' || empty(join(v:event.regcontents, ''))
+      return
+    endif
+    " A yank right after another replaces it, even if the first is still on its way
+    if exists('s:clip_job') && job_status(s:clip_job) ==# 'run'
+      call job_stop(s:clip_job)
+    endif
+    let l:tmp = tempname()
+    call writefile(v:event.regcontents + (v:event.regtype ==# 'V' ? [''] : []), l:tmp, 'b')
+    " In the background, and it finishes even if you quit vim right away
+    let s:clip_job = job_start(s:clip_cmd, {'in_io': 'file', 'in_name': l:tmp,
+      \ 'out_io': 'null', 'err_io': 'null', 'stoponexit': ''})
+    call delete(l:tmp)
+  endfunction
+
+  augroup yankToWindows
+      autocmd!
+      autocmd TextYankPost * call s:YankToWindows()
+  augroup END
+endif
 
 " Tabbing & Indent
 set tabstop=4
@@ -87,10 +138,12 @@ au VimLeave * set guicursor=a:ver25
 nnoremap <leader>n :NERDTreeToggle<CR>
 let g:nerdtree_tabs_autoclose=1
 
-" ALE (Linting) Settings
+" ALE (Linting) Settings, use Leader + f to format the file
+nnoremap <leader>f :ALEFix<CR>
+let g:ale_linters = {'python': ['ruff']}
+let g:ale_fixers = {'python': ['ruff_format']}
 let g:ale_sign_column_always = 1
 let g:ale_lint_on_text_changed = 'always'
-let g:ale_python_flake8_options = '--max-line-length=88'
 
 " Snippets
 let g:UltiSnipsExpandTrigger="<tab>"

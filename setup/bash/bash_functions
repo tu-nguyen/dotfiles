@@ -1651,10 +1651,10 @@ _noteynote_login() {
     return 1
 }
 
-# Keep a private copy of a version that is about to be replaced: <file> <label>
+# Keep a private copy of a version that is about to be replaced: <file> <label> <note name>
 _noteynote_backup() {
     local dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}/backups" base dest n=1
-    base="$dir/noteynote.$2.$(date +%Y%m%d-%H%M%S)"
+    base="$dir/noteynote.$3.$2.$(date +%Y%m%d-%H%M%S)"
     dest="$base.md"
     while [[ -e "$dest" ]]; do
         dest="$base-$n.md"
@@ -1664,29 +1664,48 @@ _noteynote_backup() {
         t ERROR "Could not save a backup, so nothing was changed"
         return 1
     fi
-    t INFO "Previous $2 version saved to ${FILE_F}$dest${NC}"
+    t INFO "Previous $2 version of $3 saved to ${FILE_F}$dest${NC}"
 }
 
-# Show your Obsidian note, use edit, push or pull to change and sync it over ssh or WebDAV
+# Show your Obsidian notes, use edit, push or pull to change and sync them over ssh or WebDAV
+# Without a name it uses the note from setup, other notes live in the same folder as that one
 noteynote() {
     local dir="${DOTFILES_CONFIG_DIR:-$HOME/.config/dotfiles}/_noteynote"
-    local note="$dir/note.md" synced="$dir/.synced.md" new="$dir/.new.md" login="$dir/.web-login"
-    local usage="noteynote setup <user@server> <path on the server>, or <https://address> <path inside the shared folder>"
+    local notes="$dir/notes" base="$dir/.synced" login="$dir/.web-login"
+    local usage="noteynote [name] [edit | push | pull], noteynote list, or noteynote use <ssh | web>"
+    local setup_usage="noteynote setup <user@server> <path on the server>, or <https://address> <path inside the shared folder>"
+    local bad_chars='[][/\:*?"<>|#^[:cntrl:]]'
     local kind="ssh" settings host="" path="" remote rc
+    local main name cmd note synced new file self=(noteynote) hint="noteynote"
 
     # .remote is the ssh connection, .remote-web the WebDAV one, .using says which is active
-    # In both, line 1 is the server and line 2 the path of the note
+    # In both, line 1 is the server and line 2 the path of the main note
     [[ -f "$dir/.using" ]] && IFS= read -r kind < "$dir/.using"
+    settings="$dir/.remote"
+    [[ "$kind" == "web" ]] && settings="$dir/.remote-web"
+    [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
+    main="${path##*/}"
+    main="${main%.md}"
+
+    # notes/ has the notes themselves, .synced/ each one as it last was on the server
+    # Before notes had names, the only one was kept as note.md
+    if [[ -f "$dir/note.md" && -n "$main" && ! -e "$notes/$main.md" ]]; then
+        mkdir -p "$notes" "$base" || return 1
+        if [[ -f "$dir/.synced.md" ]]; then
+            command mv -f "$dir/.synced.md" "$base/$main.md" || return 1
+        fi
+        command mv "$dir/note.md" "$notes/$main.md" || return 1
+    fi
 
     if [[ "$1" == "setup" ]]; then
         # The local shell turns ~ into this computer's home, the server's home was meant
         local new_host="${2%/}" new_path="${3#"$HOME"/}"
         new_path="${new_path#\~/}"
         if [[ $# -ne 3 || ! "$new_host" =~ ^[^-[:space:]][^[:space:]]*$ || "$new_path" != *.md ]]; then
-            t ERR "Usage: $usage"
+            t ERR "Usage: $setup_usage"
             return 1
         fi
-        mkdir -p "$dir" && chmod 700 "$dir" || return 1
+        mkdir -p "$notes" "$base" && chmod 700 "$dir" || return 1
 
         kind="ssh" settings="$dir/.remote"
         if [[ "$new_host" == http://* || "$new_host" == https://* ]]; then
@@ -1699,15 +1718,21 @@ noteynote() {
             _noteynote_login "$new_host" "$login" "$new_path" || return 1
         fi
 
-        # A note from another place must not end up being pushed to the new one
+        # Notes from another place must not end up being pushed to the new one
+        host="" path=""
         [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
-        if [[ -f "$note" && -n "$host" && "$host|$path" != "$new_host|$new_path" ]]; then
-            _noteynote_backup "$note" "local" || return 1
-            command rm -f "$note" "$synced"
+        if [[ -n "$host" && "$host|${path%"${path##*/}"}" != "$new_host|${new_path%"${new_path##*/}"}" ]]; then
+            for file in "$notes"/*.md; do
+                [[ -f "$file" ]] || continue
+                name="${file##*/}"
+                name="${name%.md}"
+                _noteynote_backup "$file" "local" "$name" || return 1
+                command rm -f "$file" "$base/$name.md"
+            done
         fi
         printf '%s\n' "$new_host" "$new_path" > "$settings" && echo "$kind" > "$dir/.using" || return 1
         t OK "Using ${H2}$new_path${NC} on ${H2}$new_host${NC}"
-        [[ -f "$note" ]] || noteynote pull
+        [[ -f "$notes/${new_path##*/}" ]] || noteynote pull
         return
     fi
 
@@ -1718,7 +1743,7 @@ noteynote() {
             *)   t ERR "Usage: noteynote use <ssh | web>"; return 1 ;;
         esac
         if [[ ! -f "$settings" ]]; then
-            t ERR "$2 is not set up yet. Run: $usage"
+            t ERR "$2 is not set up yet. Run: $setup_usage"
             return 1
         fi
         echo "$2" > "$dir/.using" || return 1
@@ -1727,41 +1752,90 @@ noteynote() {
         return 0
     fi
 
-    settings="$dir/.remote"
-    [[ "$kind" == "web" ]] && settings="$dir/.remote-web"
-    [[ -f "$settings" ]] && { IFS= read -r host; IFS= read -r path; } < "$settings"
     if [[ -z "$host" || -z "$path" ]]; then
-        t ERR "Not set up yet. Run: $usage"
+        t ERR "Not set up yet. Run: $setup_usage"
         return 1
     fi
+
+    if [[ "$1" == "list" ]]; then
+        for file in "$notes"/*.md; do
+            [[ -f "$file" ]] || continue
+            name="${file##*/}"
+            name="${name%.md}"
+            cmd=""
+            [[ "$name" == "$main" ]] && cmd="  (main note)"
+            cmp -s "$file" "$base/$name.md" || cmd="$cmd  (not pushed)"
+            printf '%s\n' "${KEY_F}$name${NC}${ARGS_F}$cmd${NC}"
+        done
+        return 0
+    fi
+
+    case "$1" in
+        ""|edit|push|pull)
+            # Never act on the main note when another one was meant
+            if [[ $# -gt 1 && -z "$1" ]]; then
+                t ERR "Usage: $usage"
+                return 1
+            elif [[ $# -gt 1 ]]; then
+                t ERR "The name goes first, such as: noteynote $2 $1"
+                return 1
+            fi
+            name="$main" cmd="$1"
+            ;;
+        *)
+            name="${1%.md}" cmd="$2"
+            if [[ $# -gt 2 ]]; then
+                t ERR "Put quotes around a name with spaces, such as: noteynote \"shopping list\" edit"
+                return 1
+            fi
+            if [[ -z "$name" || "$name" == [.-]* || "$name" =~ $bad_chars ]]; then
+                t ERR "Usage: $usage"
+                t INFO "A name can't start with . or - or contain any of / \\ : * ? \" < > | # ^ [ ]"
+                return 1
+            fi
+            if [[ "$name" != "$main" ]]; then
+                self=(noteynote "$name")
+                hint="noteynote $name"
+                [[ "$name" == *[[:space:]]* ]] && hint="noteynote \"$name\""
+                path="${path%"${path##*/}"}$name.md"
+            fi
+            ;;
+    esac
+
+    mkdir -p "$notes" "$base" || return 1
+    note="$notes/$name.md" synced="$base/$name.md" new="$base/$name.new"
     if [[ "$kind" == "web" ]]; then
         remote="$host/$(_noteynote_encode "$path")" || return 1
     else
         remote="'${path//\'/\'\\\'\'}'"  # quoted for the server's shell
     fi
 
-    case "$1" in
+    case "$cmd" in
         "")
             if [[ ! -f "$note" ]]; then
-                noteynote pull || return 1
+                "${self[@]}" pull
+                rc=$?
+                (( rc == 44 )) && t INFO "Create it with: ${EXE_F}$hint edit${NC}"
+                (( rc == 0 )) || return 1
             fi
             if command -v bat &> /dev/null; then
                 bat --language markdown --style plain "$note"
             else
                 command cat "$note"
             fi
-            cmp -s "$note" "$synced" || t WARN "Not pushed yet, run: noteynote push"
+            cmp -s "$note" "$synced" || t WARN "Not pushed yet, run: $hint push"
             ;;
 
         edit)
             if [[ ! -f "$note" ]]; then
-                noteynote pull
+                "${self[@]}" pull
                 rc=$?
                 (( rc == 0 || rc == 44 )) || return 1
+                (( rc == 44 )) && t INFO "Save it in the editor to create it"
             fi
             ${EDITOR:-vim} "$note" || return 1
             [[ -f "$note" ]] || return 0
-            cmp -s "$note" "$synced" || t INFO "Run ${EXE_F}noteynote push${NC} to send it to the server"
+            cmp -s "$note" "$synced" || t INFO "Run ${EXE_F}$hint push${NC} to send it to the server"
             ;;
 
         pull)
@@ -1775,15 +1849,15 @@ noteynote() {
 
             # Local edits that were never pushed would be lost otherwise
             if [[ -f "$note" ]] && ! cmp -s "$note" "$synced" && ! cmp -s "$note" "$new"; then
-                _noteynote_backup "$note" "local" || return 1
+                _noteynote_backup "$note" "local" "$name" || return 1
             fi
             command cp "$new" "$synced" && command mv -f "$new" "$note" || return 1
-            t OK "Pulled from ${H2}$host${NC}"
+            t OK "Pulled ${H2}$name${NC} from ${H2}$host${NC}"
             ;;
 
         push)
             if [[ ! -f "$note" ]]; then
-                t ERR "Nothing to push, write something first with: noteynote edit"
+                t ERR "Nothing to push, write something first with: $hint edit"
                 return 1
             fi
 
@@ -1796,7 +1870,7 @@ noteynote() {
                     return 0
                 fi
                 cmp -s "$new" "$synced" || t WARN "The server had changes you never pulled, replacing them"
-                _noteynote_backup "$new" "server" || return 1
+                _noteynote_backup "$new" "server" "$name" || return 1
             elif (( rc != 44 )); then
                 return 1
             fi
@@ -1809,11 +1883,11 @@ noteynote() {
                 return 1
             fi
             command mv -f "$new" "$synced"
-            t OK "Pushed to ${H2}$host${NC}"
+            t OK "Pushed ${H2}$name${NC} to ${H2}$host${NC}"
             ;;
 
         *)
-            t ERR "Usage: noteynote [edit | push | pull | use <ssh | web>], or: $usage"
+            t ERR "Usage: $usage"
             return 1
             ;;
     esac

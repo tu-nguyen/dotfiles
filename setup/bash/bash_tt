@@ -166,7 +166,12 @@ rmd|dir|delete a folder, no questions
 * clip|file|copy a file or piped output
 
 # notes
-* noteynote|push/pull|show or sync your Obsidian note
+* noteynote|name|show an Obsidian note, or edit, push and pull it
+noteynote||the main note, from setup
+noteynote|name edit|edit, creates it if it's new
+noteynote|name push|send it to the server
+noteynote|name pull|get it from the server
+noteynote|list|notes on this computer
 
 # getting around
 * ~||home
